@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sys
@@ -22,6 +23,17 @@ stream = runtime.tokenize('{"a": [1, true]}')
 assert stream.reconstructs('{"a": [1, true]}') if hasattr(stream, "reconstructs") else True
 assert len(stream.tokens) > 0
 assert any(token.role == "entity.name.label" for token in stream.tokens)
+
+semantic_stream = json.loads(runtime.semantic_stream_json('{"a": [1, true]}'))
+assert semantic_stream["kind"] == "semalume.semantic-stream"
+assert semantic_stream["schema_version"] == "1.0.0"
+assert semantic_stream["language"] == "json"
+assert semantic_stream["source"]["byte_length"] == len(b'{"a": [1, true]}')
+assert semantic_stream["source"]["sha256"] == "sha256:" + hashlib.sha256(b'{"a": [1, true]}').hexdigest()
+assert semantic_stream["provenance"]["engine_name"] == "semalume-rs"
+assert semantic_stream["provenance"]["semantics_checksum"].startswith("sha256:")
+assert semantic_stream["id"].startswith("sha256:")
+assert sum(token["length"] for token in semantic_stream["tokens"]) == semantic_stream["source"]["byte_length"]
 
 semantic = json.loads(runtime.semantic_tokens_json('{"a": 1}'))
 assert semantic["encoding"] == "utf-16"

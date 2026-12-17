@@ -123,6 +123,24 @@ impl Runtime {
     }
 
     #[pyo3(signature = (input, entry=None))]
+    pub fn semantic_stream_json(&self, input: &str, entry: Option<&str>) -> PyResult<String> {
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry, input)
+            .map_err(err)?;
+        let loaded = self
+            .lexicon
+            .language(&self.language)
+            .ok_or_else(|| err(format!("unknown language: {}", self.language)))?;
+        Ok(semalume::semstream::semantic_stream_canonical_json(
+            &stream,
+            input,
+            &loaded.classification,
+            &loaded.grammar,
+        ))
+    }
+
+    #[pyo3(signature = (input, entry=None))]
     pub fn tokenize(&self, input: &str, entry: Option<&str>) -> PyResult<TokenStream> {
         let stream = self
             .lexicon
