@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "semalume"
+version = "0.1.0"
+description = "Semalume Python runtime: sealed artifacts, semantic token streams, themes, and serializers"
+requires-python = ">=3.9"
+readme = "README.md"
+license = { text = "BSD-2-Clause" }
+
+[tool.maturin]
+module-name = "semalume_py"
+features = ["pyo3/extension-module"]
