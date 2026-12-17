@@ -14,21 +14,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
         with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Set version and build wasm package
+          python-version: "3.12"
+      - name: Checkout semalume-rs sibling
+        run: git clone --depth 1 https://github.com/semalume/semalume-rs.git ../semalume-rs
+      - name: Set version and build wheel
         env:
           VERSION: ${{ inputs.version }}
         run: |
           ruby -e 's = File.read("Cargo.toml").sub(/^version = "[^"]+"/, "version = \"#{ENV["VERSION"]}\""); File.write("Cargo.toml", s)'
-          ruby -rjson -e 'p = "package.json"; d = JSON.parse(File.read(p)); d["version"] = ENV["VERSION"]; File.write(p, JSON.pretty_generate(d) + "\n")'
-          cargo install wasm-bindgen-cli --version 0.2.130 || true
-          npm run build:wasm
-          npm pack
+          ruby -e 's = File.read("pyproject.toml").sub(/^version = "[^"]+"/, "version = \"#{ENV["VERSION"]}\""); File.write("pyproject.toml", s)'
+          python3 -m pip install maturin
+          python3 -m maturin build --release --out dist
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ inputs.version }}" semalume-ts-${{ inputs.version }}.tgz --title "v${{ inputs.version }}" --notes "Patch release ${{ inputs.version }}"
+        run: gh release create "v${{ inputs.version }}" dist/*.whl --title "v${{ inputs.version }}" --notes "Patch release ${{ inputs.version }}"
