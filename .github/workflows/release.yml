@@ -1,0 +1,30 @@
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (patch bump, x.y.Z)
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set version and build wheel
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          ruby -e 'for p in %w[Cargo.toml pyproject.toml]; s = File.read(p).sub(/^version = "[^"]+"/, "version = \"#{ENV["VERSION"]}\""); File.write(p, s); end' 2>/dev/null || true
+          python3 -m pip install maturin
+          python3 -m maturin build --release --out dist
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ inputs.version }}" dist/*.whl --title "v${{ inputs.version }}" --notes "Patch release ${{ inputs.version }}"
