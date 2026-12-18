@@ -1,0 +1,116 @@
+name: ci
+
+# Workspace layout matches the relative paths used by tests:
+#   <ws>/semalume-python  (this checkout)
+#   <ws>/semalume-rs      (Cargo path dependency ../semalume-rs)
+#   <ws>/grammars         (vocabulary + formatting corpora)
+#   <ws>/build/artifacts  (compiled artifacts)
+# The artifact closure (test languages + embedded-language closure, all themes,
+# all formatting models) is built with the semalume-ruby compiler, following
+# the recipe in grammars' registry workflow. Sibling public repositories are
+# cloned from their default branch, so no secrets are required.
+#
+# Tests run:
+#   tests/test_resolver.py  pure-Python resolver/cache/bundle/lockfile checks
+#   tests/test_runtime.py   native PyO3 extension + compiled artifacts
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      WORKSPACE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-python
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Checkout sibling repositories
+        run: |
+          git clone --depth 1 https://github.com/semalume/semalume-rs.git "$WORKSPACE/semalume-rs"
+          git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+          git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
+          git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
+
+      - name: Install parsanol
+        run: gem install parsanol --no-document
+
+      - name: Build artifacts for tests
+        run: |
+          set -euo pipefail
+          ROOTS="$RUNNER_TEMP/semalume-roots"
+          mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
+
+          # Transitive embedded-language closure of the languages used by tests
+          # (json, markdown, adoc, html, css, javascript).
+          ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
+          workspace = ARGV[0]
+          queue = %w[json markdown adoc html css javascript]
+          seen = {}
+          until queue.empty?
+            id = queue.shift
+            next if seen[id]
+            next unless File.directory?(File.join(workspace, "grammars", "languages", id))
+            seen[id] = true
+            source = File.join(workspace, "grammars", "languages", id, "#{id}.smls")
+            next unless File.file?(source)
+            File.read(source).scan(/"\.\.\/([A-Za-z0-9_]+)\//).flatten.each { |dep| queue << dep }
+          end
+          puts seen.keys.sort
+          RUBY
+
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            ln -s "$WORKSPACE/grammars/languages/$id" "$ROOTS/grammars/languages/$id"
+          done < "$RUNNER_TEMP/languages.txt"
+          for file in "$WORKSPACE"/grammars/formatting/*.smlf; do
+            ln -s "$file" "$ROOTS/grammars/formatting/$(basename "$file")"
+          done
+          for file in "$WORKSPACE"/themes/themes/*.slt; do
+            ln -s "$file" "$ROOTS/themes/themes/$(basename "$file")"
+          done
+
+          ruby -I "$WORKSPACE/semalume-ruby/lib" "$WORKSPACE/semalume-ruby/exe/semalume" build \
+            --roots "$ROOTS" \
+            --vocabulary "$WORKSPACE/grammars/vocabulary/semalume-vocabulary.json"
+
+          mkdir -p "$WORKSPACE/build"
+          cp -R "$ROOTS/build/artifacts" "$WORKSPACE/build/artifacts"
+
+      - name: Build wheel (PyO3 extension)
+        working-directory: semalume-python
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "maturin>=1.5,<2.0"
+          python3 -m maturin build --release --out "$RUNNER_TEMP/wheels"
+          python3 -m pip install "$RUNNER_TEMP"/wheels/*.whl
+
+      - name: Resolver tests (pure Python)
+        working-directory: semalume-python
+        run: python3 tests/test_resolver.py
+
+      - name: Runtime tests (native extension)
+        working-directory: semalume-python
+        run: python3 tests/test_runtime.py
