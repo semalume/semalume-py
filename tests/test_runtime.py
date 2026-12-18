@@ -52,4 +52,26 @@ assert "<span" in runtime.render_html('{"a": 1}', theme)
 
 formatted = json.loads(runtime.format_json('{"a":1}', read("build", "artifacts", "formatting", "json.smlf.json")))
 assert formatted["formatted"] == '{"a": 1}\n'
+# SML4 block formatting models (markdown / adoc) across full/range/on-type.
+for language in ("markdown", "adoc"):
+    fixture = json.loads(read("grammars", "formatting", "corpus", f"{language}.json"))
+    block_runtime = semalume_py.Runtime(
+        read("build", "artifacts", "languages", language, f"{language}.parg.json"),
+        read("build", "artifacts", "languages", language, f"{language}.smls.json"),
+    )
+    block_model = read("build", "artifacts", "formatting", f"{language}.smlf.json")
+    for case in fixture["document_cases"]:
+        result = json.loads(block_runtime.format_json(case["input"], block_model))
+        assert result["formatted"] == case["formatted"], (language, "document", case["name"])
+        if result["formatted"] != case["input"]:
+            assert len(result["edits"]) == 1
+            again = json.loads(block_runtime.format_json(result["formatted"], block_model))
+            assert again["edits"] == []
+    for case in fixture["range_cases"]:
+        result = json.loads(block_runtime.format_json(case["input"], block_model, "range", case["start"], case["end"]))
+        assert result["formatted"] == case["formatted"], (language, "range", case["name"])
+    for case in fixture["on_type_cases"]:
+        result = json.loads(block_runtime.format_json(case["input"], block_model, "on-type", None, None, case["offset"], case["typed"]))
+        assert result["formatted"] == case["formatted"], (language, "on-type", case["name"])
+
 print("python runtime ok")
