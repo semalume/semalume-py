@@ -45,3 +45,79 @@ All style parameters are JSON strings for compiled theme/vocabulary packages. Do
 flavors are derived themes (`semalume_theme "<id>" { extends "<base>" ... }` compiled to a complete
 `semalume.theme` package), so no separate profile is needed. The runtime validates checksums and
 pairs the grammar/semantics packages on load.
+
+## Resolver helpers (shared cache, bundles, lockfiles)
+
+The wheel also ships a pure-Python `semalume` package that resolves compiled artifacts
+from the shared cache, from `semalume.bundle` manifests, and from `semalume.lock`
+lockfiles. These helpers are read-only and network-free: they never download, never
+write the cache, and do not require the native `semalume_py` extension to resolve paths.
+They verify exact blob bytes (sha256), canonical artifact checksums (SML 9 Clause 10;
+PARG artifacts exclude `checksum` and `byte_checksum`), compatibility rules (runtime
+range, vocabulary version, schema major), and embedded-language closures.
+
+```python
+import semalume
+
+# Shared cache: $SEMALUME_CACHE -> $XDG_CACHE_HOME/semalume -> ~/.cache/semalume
+resolved = semalume.resolve_from_cache("json")
+# or: resolve_from_cache("json", ">=1.0.0, <2.0.0", cache_root="/path/to/cache")
+
+print(resolved["version"], resolved["checksum"], resolved["grammar_checksum"])
+print(resolved["paths"])          # {"package": ..., "grammar": ..., "semantics": ...}
+print(resolved["file_sha256"])    # verified sha256 of the exact file bytes
+print(resolved["embedded"])       # transitive embedded closure ids
+print(resolved["embedded_artifacts"])  # id -> resolved dict (when include_embedded=True)
+
+# Bundle: directory containing semalume.bundle.json, or the manifest path itself
+resolved = semalume.resolve_from_bundle("/path/to/bundle", "html")
+
+# Lockfile: pinned entry resolved against the shared cache (default) or a bundle
+resolved = semalume.resolve_from_lockfile("/path/to/semalume.lock.json", "json")
+resolved = semalume.resolve_from_lockfile(
+    "/path/to/semalume.lock.json", "html", bundle_path="/path/to/bundle"
+)
+
+# Optional native runtime convenience (imports semalume_py lazily)
+runtime = semalume.load_runtime(resolved)
+```
+
+Resolution result keys: `kind`, `id`, `version`, `schema_version`, `checksum`
+(semantics package checksum), `grammar_checksum` (PARG artifact checksum),
+`source_hash`, `embedded`, `paths` (absolute paths per artifact role), `file_sha256`,
+`source`, `source_path`, and `embedded_artifacts` (mapping embedded language id to its
+resolved dict when `include_embedded=True`, the default). Theme and formatting results
+use `paths["theme"]` / `paths["formatting"]`.
+
+Compatibility checks and diagnostics:
+
+- Missing artifacts raise `semalume.ArtifactNotFoundError` with an actionable message
+  naming the id/version and suggesting `semalume data install <id>` (e.g.
+  ``missing artifact json@1.0.0: run `semalume data install json` or
+  `semalume data fetch <collection.json>` ``).
+- Runtime range, vocabulary version, and schema major mismatches raise
+  `semalume.CompatibilityError`, naming both versions (e.g.
+  `bundle 1.0.0 requires runtime >= 0.1.0, < 1.0.0; this runtime is 1.0.3`).
+- Byte digest and canonical checksum failures raise `semalume.ChecksumMismatchError`.
+- Missing embedded languages raise `semalume.EmbeddedClosureError`.
+- Lockfile verification failures raise `semalume.LockMismatchError`.
+
+Collections and lockfiles:
+
+```python
+import semalume
+
+collection = semalume.load_collection("path/to/metanorma-default.collection.json")
+available = semalume.load_bundle("path/to/bundle").entries  # or cache index / refs
+pinned = semalume.resolve_collection(collection, available)
+# semver constraints: *, exact, >= <= > < = != (comma conjunction), ^, ~
+
+lock = semalume.load_lockfile("path/to/semalume.lock.json")
+semalume.verify_lockfile(lock, collection, available)  # raises LockMismatchError
+mismatches = semalume.lockfile_mismatches(lock, collection, available)  # deterministic list
+```
+
+Other exported helpers: `default_cache_root` / `cache_root`, `load_cache_index`,
+`load_bundle` (`Bundle.resolve(...)`), `canonical_json` / `compute_checksum` /
+`parg_artifact_checksum`, and the version constraint helpers (`parse_constraint`,
+`satisfies`, `best_matching_version`).
