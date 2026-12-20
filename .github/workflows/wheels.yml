@@ -1,0 +1,294 @@
+name: Wheels
+
+# Builds release wheels for the supported platforms and uploads them as
+# workflow artifacts. PUBLISHING to PyPI is a separate, owner-gated step
+# (publish.yml / release.yml, trusted publishing).
+#
+# The package is a PyO3 extension (abi3-py39) built with maturin. The crate
+# depends on the sibling semalume-rs checkout (Cargo path dependency), so
+# every build leg clones semalume-rs next to this checkout.
+#
+# The platform matrix follows parsanol-python's shape: native runners where
+# they exist, maturin-action's pinned manylinux/musllinux containers for the
+# Linux legs, and the full resolver + runtime test suites running against
+# every installed wheel (not the source tree).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp into the wheels (empty = repository version)"
+        required: false
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      version:
+        description: "Version to stamp into the wheels (empty = repository version)"
+        required: false
+        type: string
+        default: ""
+  pull_request:
+    paths:
+      - "pyproject.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "src/**"
+      - "python/**"
+      - "tests/**"
+      - ".github/workflows/wheels.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheels-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # -- artifact fixtures ---------------------------------------------------
+  # The full test suites read compiled artifacts (built by the semalume-ruby
+  # compiler from the sibling grammars/themes repositories). Build them once
+  # on ubuntu and hand them to every smoke leg.
+  data:
+    name: Build test artifacts
+    runs-on: ubuntu-22.04
+    env:
+      WORKSPACE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-python
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Checkout sibling repositories
+        run: |
+          git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+          git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
+          git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
+
+      - name: Install parsanol
+        run: gem install parsanol --no-document
+
+      - name: Build artifacts for tests
+        run: |
+          set -euo pipefail
+          ROOTS="$RUNNER_TEMP/semalume-roots"
+          mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
+
+          # Transitive embedded-language closure of the languages used by the
+          # tests (json, markdown, adoc, html, css, javascript).
+          ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
+          workspace = ARGV[0]
+          queue = %w[json markdown adoc html css javascript]
+          seen = {}
+          until queue.empty?
+            id = queue.shift
+            next if seen[id]
+            next unless File.directory?(File.join(workspace, "grammars", "languages", id))
+            seen[id] = true
+            source = File.join(workspace, "grammars", "languages", id, "#{id}.smls")
+            next unless File.file?(source)
+            File.read(source).scan(/"\.\.\/([A-Za-z0-9_]+)\//).flatten.each { |dep| queue << dep }
+          end
+          puts seen.keys.sort
+          RUBY
+
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            ln -s "$WORKSPACE/grammars/languages/$id" "$ROOTS/grammars/languages/$id"
+          done < "$RUNNER_TEMP/languages.txt"
+          for file in "$WORKSPACE"/grammars/formatting/*.smlf; do
+            ln -s "$file" "$ROOTS/grammars/formatting/$(basename "$file")"
+          done
+          for file in "$WORKSPACE"/themes/themes/*.slt; do
+            ln -s "$file" "$ROOTS/themes/themes/$(basename "$file")"
+          done
+
+          ruby -I "$WORKSPACE/semalume-ruby/lib" "$WORKSPACE/semalume-ruby/exe/semalume" build \
+            --roots "$ROOTS" \
+            --vocabulary "$WORKSPACE/grammars/vocabulary/semalume-vocabulary.json"
+
+          mkdir -p "$WORKSPACE/build"
+          cp -R "$ROOTS/build/artifacts" "$WORKSPACE/build/artifacts"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: semalume-data
+          path: build/artifacts
+          if-no-files-found: error
+
+  # -- wheel builds --------------------------------------------------------
+  build:
+    name: Build ${{ matrix.dist }} wheel
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux GNU (manylinux) — manylinux / rust-cross containers.
+          - { os: ubuntu-22.04, target: x86_64, manylinux: auto, dist: manylinux-x86_64, python_arch: host }
+          - { os: ubuntu-22.04, target: x86, manylinux: auto, dist: manylinux-i686, python_arch: host }
+          - { os: ubuntu-22.04, target: aarch64, manylinux: auto, dist: manylinux-aarch64, python_arch: host }
+          - { os: ubuntu-22.04, target: armv7, manylinux: auto, dist: manylinux-armv7l, python_arch: host }
+          - { os: ubuntu-22.04, target: ppc64le, manylinux: auto, dist: manylinux-ppc64le, python_arch: host }
+          - { os: ubuntu-22.04, target: s390x, manylinux: auto, dist: manylinux-s390x, python_arch: host }
+          # Linux musl (musllinux) — rust-musl-cross containers.
+          - { os: ubuntu-22.04, target: x86_64, manylinux: musllinux_1_2, dist: musllinux-x86_64, python_arch: host }
+          - { os: ubuntu-22.04, target: x86, manylinux: musllinux_1_2, dist: musllinux-i686, python_arch: host }
+          - { os: ubuntu-22.04, target: aarch64, manylinux: musllinux_1_2, dist: musllinux-aarch64, python_arch: host }
+          - { os: ubuntu-22.04, target: armv7, manylinux: musllinux_1_2, dist: musllinux-armv7l, python_arch: host }
+          # macOS universal2 (arm64 + x86_64 in one wheel).
+          - { os: macos-15, target: universal2, dist: macos-universal, python_arch: host }
+          # Windows (MSVC).
+          - { os: windows-2022, target: x64, python_arch: x64, dist: win-amd64 }
+          - { os: windows-2022, target: x86, python_arch: x86, dist: win-x86 }
+          - { os: windows-11-arm, target: aarch64, python_arch: arm64, dist: win-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-python
+
+      - name: Checkout semalume-rs sibling
+        shell: bash
+        run: git clone --depth 1 https://github.com/semalume/semalume-rs.git semalume-rs
+
+      - uses: actions/setup-python@v5
+        if: matrix.python_arch == 'host'
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-python@v5
+        if: matrix.python_arch != 'host'
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python_arch }}
+
+      - name: Stamp the release version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then exit 0; fi
+          perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' \
+            semalume-python/Cargo.toml semalume-python/pyproject.toml
+          perl -pi -e 's/^__version__ = "[^"]+"/__version__ = "$ENV{VERSION}"/' \
+            semalume-python/python/semalume/__init__.py
+          grep -q "^version = \"${VERSION}\"" semalume-python/pyproject.toml
+          grep -q "^__version__ = \"${VERSION}\"" semalume-python/python/semalume/__init__.py
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out dist --manifest-path semalume-python/Cargo.toml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.dist }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # -- smoke tests: install the built wheel and replay the full suite ------
+  smoke:
+    name: Smoke (${{ matrix.name }})
+    needs: [data, build]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: manylinux-x86_64, runner: ubuntu-22.04, artifact: wheels-manylinux-x86_64, arch: host }
+          - { name: manylinux-aarch64, runner: ubuntu-22.04-arm, artifact: wheels-manylinux-aarch64, arch: host }
+          - { name: macos-arm64, runner: macos-15, artifact: wheels-macos-universal, arch: host }
+          - { name: macos-x86_64, runner: macos-15-intel, artifact: wheels-macos-universal, arch: host }
+          - { name: windows-x64, runner: windows-2022, artifact: wheels-win-amd64, arch: x64 }
+          - { name: windows-arm64, runner: windows-11-arm, artifact: wheels-win-arm64, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-python
+
+      - uses: actions/setup-python@v5
+        if: matrix.arch == 'host'
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-python@v5
+        if: matrix.arch != 'host'
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+
+      - name: Checkout grammar fixtures
+        shell: bash
+        run: git clone --depth 1 https://github.com/semalume/grammars.git grammars
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: build/artifacts
+
+      - name: Install the wheel
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install dist/*.whl
+
+      - name: Resolver tests
+        shell: bash
+        run: python semalume-python/tests/test_resolver.py
+
+      - name: Runtime tests
+        shell: bash
+        run: python semalume-python/tests/test_runtime.py
+
+  # -- smoke tests: musllinux wheels install on musl distros only ----------
+  smoke-musl:
+    name: Smoke (${{ matrix.name }})
+    needs: [data, build]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: musllinux-x86_64, runner: ubuntu-22.04, artifact: wheels-musllinux-x86_64 }
+          - { name: musllinux-aarch64, runner: ubuntu-22.04-arm, artifact: wheels-musllinux-aarch64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-python
+
+      - name: Checkout grammar fixtures
+        run: git clone --depth 1 https://github.com/semalume/grammars.git grammars
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: build/artifacts
+
+      - name: Install and test inside Alpine
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io alpine:3.20 sh -c '
+            apk add -q python3 py3-pip &&
+            PIP_BREAK_SYSTEM_PACKAGES=1 pip3 install -q dist/*.whl &&
+            python3 semalume-python/tests/test_resolver.py &&
+            python3 semalume-python/tests/test_runtime.py
+          '

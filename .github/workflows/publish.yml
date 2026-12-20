@@ -1,0 +1,113 @@
+name: Publish to PyPI
+
+# Trusted publishing (OIDC): requires the owner-side pending-publisher
+# registration on pypi.org — project name `semalume`, owner `semalume`,
+# repository `semalume-python`, workflow `publish.yml` (environment `pypi`).
+# No API token.
+#
+# Wheels only: an sdist would carry no engine (the Rust crate depends on the
+# sibling semalume-rs path dependency, which a source archive cannot carry),
+# so a source install could never build semalume_py. Each platform wheel
+# bundles the compiled PyO3 extension and installs with no Rust toolchain.
+#
+# The audit job is the honesty leg: it installs the PUBLISHED release from
+# PyPI (not the local tree) on every platform and replays the conformance
+# suite through it. A wheel that loses its extension, or drifts from the
+# corpus, fails here instead of in a consumer's bundle.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (x.y.Z; stamped into the wheels, matching the release)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    uses: ./.github/workflows/wheels.yml
+    with:
+      version: ${{ inputs.version }}
+    permissions:
+      contents: read
+
+  publish:
+    needs: wheels
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - name: List the distributions going to PyPI
+        run: ls -l dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  audit:
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-python
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Checkout grammar fixtures
+        shell: bash
+        run: git clone --depth 1 https://github.com/semalume/grammars.git grammars
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: build/artifacts
+
+      - name: Install the PUBLISHED release from PyPI
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          for attempt in $(seq 1 12); do
+            python -m pip install --upgrade --no-cache-dir "semalume==${VERSION}" && break
+            echo "attempt $attempt: not visible yet; retrying"
+            sleep 15
+          done
+
+      - name: The installed version is this release's version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python - <<'PY'
+          import importlib.metadata as m
+          import os
+          want = os.environ["VERSION"]
+          got = m.version("semalume")
+          assert got == want, f"PyPI served {got}, this release is {want}"
+          import semalume_py
+          print("audited semalume", got)
+          PY
+
+      - name: Replay the conformance suite through the published wheel
+        shell: bash
+        run: |
+          python semalume-python/tests/test_resolver.py
+          python semalume-python/tests/test_runtime.py
