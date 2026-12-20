@@ -175,7 +175,10 @@ jobs:
           if [ -z "$VERSION" ]; then exit 0; fi
           perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' \
             semalume-python/Cargo.toml semalume-python/pyproject.toml
+          perl -pi -e 's/^__version__ = "[^"]+"/__version__ = "$ENV{VERSION}"/' \
+            semalume-python/python/semalume/__init__.py
           grep -q "^version = \"${VERSION}\"" semalume-python/pyproject.toml
+          grep -q "^__version__ = \"${VERSION}\"" semalume-python/python/semalume/__init__.py
 
       - name: Build wheel
         uses: PyO3/maturin-action@v1
