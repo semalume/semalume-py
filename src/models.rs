@@ -5,7 +5,7 @@ use serde_json::Value;
 use semalume::cst::{self, Cst as EngineCst};
 use semalume::tokenize::Diagnostic as EngineDiagnostic;
 use semalume::validate as engine_validate;
-use semalume::{Lexicon, PositionEncoding, Vocabulary};
+use semalume::{Lexicon, Vocabulary};
 
 use crate::{err, Token};
 
@@ -866,11 +866,6 @@ pub fn cst_from(
         Some(&loaded.classification),
     );
     Ok(Cst::from_engine(&tree))
-}
-
-pub fn parse_encoding(encoding: &str) -> PyResult<PositionEncoding> {
-    PositionEncoding::parse(encoding)
-        .ok_or_else(|| PyRuntimeError::new_err(format!("unsupported encoding: {encoding}")))
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
