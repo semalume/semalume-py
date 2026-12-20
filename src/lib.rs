@@ -11,6 +11,9 @@ use semalume::present::{
 use semalume::semtokens;
 use semalume::{serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArtifact, Vocabulary};
 
+mod models;
+use models::*;
+
 fn load_style_context_inputs(
     theme_json: &str,
     vocabulary_json: &str,
@@ -56,9 +59,31 @@ pub struct TokenStream {
     #[pyo3(get)]
     pub tokens: Vec<Token>,
     #[pyo3(get)]
-    pub diagnostics: Vec<String>,
+    pub diagnostics: Vec<StreamDiagnostic>,
     #[pyo3(get)]
     pub canonical_json: String,
+}
+
+#[pymethods]
+impl TokenStream {
+    fn reconstructs(&self, input: &str) -> bool {
+        let mut cursor = 0usize;
+        for token in &self.tokens {
+            if token.offset != cursor {
+                return false;
+            }
+            cursor += token.length;
+        }
+        cursor == input.len()
+    }
+
+    fn errors(&self) -> Vec<StreamDiagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|item| item.severity == "error")
+            .cloned()
+            .collect()
+    }
 }
 
 #[pyclass(unsendable)]
@@ -162,7 +187,7 @@ impl Runtime {
         let diagnostics = stream
             .diagnostics
             .iter()
-            .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+            .map(StreamDiagnostic::from_engine)
             .collect();
         Ok(TokenStream {
             language: stream.language.clone(),
@@ -367,6 +392,76 @@ impl Runtime {
         Ok(serde_json::to_string(&value).map_err(err)?)
     }
 
+    #[pyo3(signature = (input, entry=None))]
+    pub fn semantic_stream(
+        &self,
+        input: &str,
+        entry: Option<&str>,
+    ) -> PyResult<SemanticStream> {
+        models::semantic_stream_from(&self.lexicon, &self.language, input, entry)
+    }
+
+    #[pyo3(signature = (input, theme_json, vocabulary_json, profile_json=None, entry=None))]
+    pub fn present(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<&str>,
+        entry: Option<&str>,
+    ) -> PyResult<Presentation> {
+        let raw = self.present_json(input, theme_json, vocabulary_json, profile_json, entry)?;
+        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        Ok(Presentation::from_value(&value))
+    }
+
+    #[pyo3(signature = (input, encoding="utf-16", entry=None))]
+    pub fn semantic_tokens(
+        &self,
+        input: &str,
+        encoding: &str,
+        entry: Option<&str>,
+    ) -> PyResult<SemanticTokens> {
+        let raw = self.semantic_tokens_json(input, encoding, entry)?;
+        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        Ok(SemanticTokens::from_value(&value))
+    }
+
+    #[pyo3(signature = (input, encoding="utf-16", entry=None))]
+    pub fn editor_tokens(
+        &self,
+        input: &str,
+        encoding: &str,
+        entry: Option<&str>,
+    ) -> PyResult<EditorTokens> {
+        let raw = self.editor_tokens_json(input, encoding, entry)?;
+        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        Ok(EditorTokens::from_value(&value))
+    }
+
+    #[pyo3(signature = (input, model_json=None, mode="full", start=None, end=None, offset=None, typed=None, entry=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn format(
+        &self,
+        input: &str,
+        model_json: Option<&str>,
+        mode: &str,
+        start: Option<usize>,
+        end: Option<usize>,
+        offset: Option<usize>,
+        typed: Option<&str>,
+        entry: Option<&str>,
+    ) -> PyResult<FormatResult> {
+        let raw = self.format_json(input, model_json, mode, start, end, offset, typed, entry)?;
+        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        Ok(FormatResult::from_value(&value))
+    }
+
+    #[pyo3(signature = (input, entry=None))]
+    pub fn cst(&self, input: &str, entry: Option<&str>) -> PyResult<Cst> {
+        models::cst_from(&self.lexicon, &self.language, input, entry)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (theme_json, vocabulary_json, profile_json=None))]
     pub fn render_css(
@@ -416,5 +511,6 @@ fn semalume_py(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Runtime>()?;
     module.add_class::<Token>()?;
     module.add_class::<TokenStream>()?;
+    models::register(module)?;
     Ok(())
 }

@@ -35,14 +35,38 @@ assert semantic_stream["provenance"]["semantics_checksum"].startswith("sha256:")
 assert semantic_stream["id"].startswith("sha256:")
 assert sum(token["length"] for token in semantic_stream["tokens"]) == semantic_stream["source"]["byte_length"]
 
+typed_stream = runtime.semantic_stream('{"a": [1, true]}')
+assert typed_stream.kind == "semalume.semantic-stream"
+assert typed_stream.source.byte_length == 16
+assert typed_stream.provenance.engine_name == "semalume-rs"
+assert typed_stream.id.startswith("sha256:")
+assert typed_stream.reconstructs('{"a": [1, true]}')
+assert len(typed_stream.tokens) == len(semantic_stream["tokens"])
+assert len(typed_stream.diagnostics) == 0
+assert not stream.diagnostics
+
 semantic = json.loads(runtime.semantic_tokens_json('{"a": 1}'))
 assert semantic["encoding"] == "utf-16"
 assert len(semantic["data"]) % 5 == 0
 editor = json.loads(runtime.editor_tokens_json('{"a": 1}', "utf-32"))
 assert editor["encoding"] == "utf-32"
 
+typed_tokens = runtime.semantic_tokens('{"a": 1}')
+assert typed_tokens.encoding == "utf-16"
+assert typed_tokens.kind == "semalume.semantic-tokens"
+assert typed_tokens.legend.type_name(typed_tokens.data[0]) == "text"
+assert typed_tokens.legend.modifier_names(0) == []
+typed_editor = runtime.editor_tokens('{"a": 1}', "utf-32")
+assert typed_editor.kind == "semalume.editor-tokens"
+assert typed_editor.encoding == "utf-32"
+
 presentation = json.loads(runtime.present_json('{"a": 1}', theme, vocabulary))
 assert presentation["kind"] == "semalume.presentation"
+typed_presentation = runtime.present('{"a": 1}', theme, vocabulary)
+assert typed_presentation.kind == "semalume.presentation"
+assert typed_presentation.theme.version
+assert typed_presentation.spans and typed_presentation.spans[0].text
+assert typed_presentation.spans[0].style.foreground or typed_presentation.spans[0].style.bold is not None
 assert "\\textcolor" in runtime.render_latex('{"a": 1}', theme, vocabulary)
 assert runtime.render_pdf('{"a": 1}', theme, vocabulary).startswith(b"%PDF-1.4")
 assert runtime.render_docx('{"a": 1}', theme, vocabulary).startswith(b"PK\x03\x04")
@@ -52,6 +76,31 @@ assert "<span" in runtime.render_html('{"a": 1}', theme)
 
 formatted = json.loads(runtime.format_json('{"a":1}', read("build", "artifacts", "formatting", "json.smlf.json")))
 assert formatted["formatted"] == '{"a": 1}\n'
+typed_format = runtime.format('{"a":1}', read("build", "artifacts", "formatting", "json.smlf.json"))
+assert typed_format.formatted == '{"a": 1}\n'
+assert typed_format.changed() and len(typed_format.edits) == 1
+assert typed_format.edits[0].new_text is not None
+
+tree = runtime.cst('{"a": [1, true]}')
+assert tree.complete and tree.root_node().kind == "document"
+assert any(node.leaf() for node in tree.nodes)
+assert tree.text('{"a": [1, true]}', tree.root) == '{"a": [1, true]}'
+assert tree.node_by_id(tree.nodes[0].id).id == tree.nodes[0].id
+assert len(tree.children_of(tree.root)) == len(tree.root_node().children)
+
+report = semalume_py.validate_language(
+    os.path.join(ROOT, "grammars", "languages", "json"),
+    vocabulary,
+    os.path.join(ROOT, "build", "artifacts", "languages"),
+)
+assert report.ok, [str(item) for item in report.errors()]
+pair = semalume_py.validate_artifact(
+    os.path.join(ROOT, "build", "artifacts", "languages", "json", "json.smls.json"),
+    os.path.join(ROOT, "build", "artifacts", "languages", "json", "json.parg.json"),
+    vocabulary,
+)
+assert pair.ok
+assert any(item.warning() for item in pair.warnings())
 # SML4 block formatting models (markdown / adoc) across full/range/on-type.
 for language in ("markdown", "adoc"):
     fixture = json.loads(read("grammars", "formatting", "corpus", f"{language}.json"))
