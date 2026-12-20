@@ -5,6 +5,54 @@ this package re-exports its public classes at the module root so existing
 ``import semalume_py`` usage (``semalume_py.Runtime``) is unchanged.
 """
 
-from .semalume_py import Runtime, Token, TokenStream
+from .semalume_py import (
+    Cst,
+    CstNode,
+    EditorTokens,
+    FormatEdit,
+    FormatResult,
+    Presentation,
+    PresentationSpan,
+    PresentationStyle,
+    ProfileRef,
+    Provenance,
+    Runtime,
+    SemanticStream,
+    SemanticTokens,
+    SourceIdentity,
+    StreamDiagnostic,
+    ThemeRef,
+    Token,
+    TokenLegend,
+    TokenStream,
+    ValidationDiagnostic,
+    ValidationReport,
+    validate_artifact,
+    validate_language,
+)
 
-__all__ = ["Runtime", "Token", "TokenStream"]
+__all__ = [
+    "Cst",
+    "CstNode",
+    "EditorTokens",
+    "FormatEdit",
+    "FormatResult",
+    "Presentation",
+    "PresentationSpan",
+    "PresentationStyle",
+    "ProfileRef",
+    "Provenance",
+    "Runtime",
+    "SemanticStream",
+    "SemanticTokens",
+    "SourceIdentity",
+    "StreamDiagnostic",
+    "ThemeRef",
+    "Token",
+    "TokenLegend",
+    "TokenStream",
+    "ValidationDiagnostic",
+    "ValidationReport",
+    "validate_artifact",
+    "validate_language",
+]
