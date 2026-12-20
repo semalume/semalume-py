@@ -32,7 +32,19 @@ print(stream.tokens[1].role, stream.tokens[1].modifiers)
 
 Methods on `Runtime` (classes: `Runtime`, `Token`, `TokenStream`):
 
-- `tokenize(input, entry=None)` → `TokenStream`
+- `tokenize(input, entry=None)` → `TokenStream` (`tokens`, typed `diagnostics` →
+  `StreamDiagnostic`, `reconstructs`, `errors`)
+- `semantic_stream(input, entry=None)` → `SemanticStream` (`source`, `provenance`, `tokens`,
+  `diagnostics`, `id`, `reconstructs`)
+- `present(input, theme_json, vocabulary_json, profile_json=None, entry=None)` → `Presentation`
+  (`theme`, `profile`, `media`, `spans` → `PresentationSpan` with `style` → `PresentationStyle`)
+- `semantic_tokens(input, encoding="utf-16", entry=None)` → `SemanticTokens`; `editor_tokens(...)`
+  → `EditorTokens` (`encoding`, `result_id`, `legend` → `TokenLegend` with `type_name`/
+  `modifier_names`, `data`)
+- `format(input, model_json=None, mode="full", ...)` → `FormatResult` (`edits` → `FormatEdit`,
+  `formatted`, `changed()`)
+- `cst(input, entry=None)` → `Cst` (`root_node()`, `node(index)`, `node_by_id(id)`,
+  `children_of(index)`, `text(input, index)`, nodes → `CstNode` with `leaf()`)
 - `render_html(input, theme_json, entry=None)`
 - `render_ansi(input, theme_json, vocabulary_json, mode="truecolor", entry=None, profile_json=None)`
 - `render_css(theme_json, vocabulary_json, profile_json=None)` (static)
@@ -40,6 +52,13 @@ Methods on `Runtime` (classes: `Runtime`, `Token`, `TokenStream`):
 - `render_latex(...)`, `render_pdf(...) -> bytes`, `render_docx(...) -> bytes`, `render_docx_xml(...) -> str`
 - `semantic_tokens_json(input, encoding="utf-16", entry=None)`, `editor_tokens_json(...)`
 - `format_json(input, model_json=None, mode="full", start=None, end=None, offset=None, typed=None, entry=None)`
+
+Validation functions (matching `semalume-rs validate` / `semalume validate`):
+
+- `semalume_py.validate_language(language_dir, vocabulary_path, build_dir=None)` → `ValidationReport`
+  (`ok`, `diagnostics` → `ValidationDiagnostic`, `errors()`, `warnings()`)
+- `semalume_py.validate_artifact(classification_path, grammar_path, vocabulary_path=None)` →
+  `ValidationReport`
 
 All style parameters are JSON strings for compiled theme/vocabulary packages. Document-style
 flavors are derived themes (`semalume_theme "<id>" { extends "<base>" ... }` compiled to a complete
