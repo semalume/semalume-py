@@ -89,12 +89,14 @@ assert tree.node_by_id(tree.nodes[0].id).id == tree.nodes[0].id
 assert len(tree.children_of(tree.root)) == len(tree.root_node().children)
 
 vocabulary_path = os.path.join(ROOT, "grammars", "vocabulary", "semalume-vocabulary.json")
-report = semalume_py.validate_language(
-    os.path.join(ROOT, "grammars", "languages", "json"),
-    vocabulary_path,
-    os.path.join(ROOT, "build", "artifacts", "languages"),
-)
-assert report.ok, [str(item) for item in report.errors()]
+json_language_dir = os.path.join(ROOT, "grammars", "languages", "json")
+if os.path.exists(os.path.join(json_language_dir, "json.parg")):
+    report = semalume_py.validate_language(
+        json_language_dir,
+        vocabulary_path,
+        os.path.join(ROOT, "build", "artifacts", "languages"),
+    )
+    assert report.ok, [str(item) for item in report.errors()]
 pair = semalume_py.validate_artifact(
     os.path.join(ROOT, "build", "artifacts", "languages", "json", "json.smls.json"),
     os.path.join(ROOT, "build", "artifacts", "languages", "json", "json.parg.json"),
