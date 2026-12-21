@@ -29,25 +29,6 @@ jobs:
     permissions:
       contents: read
 
-  publish-pypi:
-    name: Publish to PyPI
-    needs: wheels
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: wheels-*
-          path: dist
-          merge-multiple: true
-      - name: List the distributions going to PyPI
-        run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          packages-dir: dist
-
   release:
     name: Create GitHub release
     needs: wheels
