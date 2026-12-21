@@ -2,7 +2,7 @@ name: Publish to PyPI
 
 # Trusted publishing (OIDC): requires the owner-side pending-publisher
 # registration on pypi.org — project name `semalume`, owner `semalume`,
-# repository `semalume-python`, workflow `publish.yml` (environment `pypi`).
+# repository `semalume-py`, workflow `publish.yml` (environment `pypi`).
 # No API token.
 #
 # Wheels only: an sdist would carry no engine (the Rust crate depends on the
@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: semalume-python
+          path: semalume-py
 
       - uses: actions/setup-python@v5
         with:
@@ -109,5 +109,5 @@ jobs:
       - name: Replay the conformance suite through the published wheel
         shell: bash
         run: |
-          python semalume-python/tests/test_resolver.py
-          python semalume-python/tests/test_runtime.py
+          python semalume-py/tests/test_resolver.py
+          python semalume-py/tests/test_runtime.py

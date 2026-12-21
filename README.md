@@ -1,4 +1,4 @@
-# semalume-python
+# semalume-py
 
 Python runtime for Semalume — compiled package loading, semantic tokenization, themes,
 presentation backends, and formatting via PyO3 (abi3, Python ≥ 3.9).

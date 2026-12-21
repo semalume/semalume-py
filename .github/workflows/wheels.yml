@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: semalume-python
+          path: semalume-py
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -153,7 +153,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: semalume-python
+          path: semalume-py
 
       - name: Checkout semalume-rs sibling
         shell: bash
@@ -177,18 +177,18 @@ jobs:
         run: |
           if [ -z "$VERSION" ]; then exit 0; fi
           perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' \
-            semalume-python/Cargo.toml semalume-python/pyproject.toml
+            semalume-py/Cargo.toml semalume-py/pyproject.toml
           perl -pi -e 's/^__version__ = "[^"]+"/__version__ = "$ENV{VERSION}"/' \
-            semalume-python/python/semalume/__init__.py
-          grep -q "^version = \"${VERSION}\"" semalume-python/pyproject.toml
-          grep -q "^__version__ = \"${VERSION}\"" semalume-python/python/semalume/__init__.py
+            semalume-py/python/semalume/__init__.py
+          grep -q "^version = \"${VERSION}\"" semalume-py/pyproject.toml
+          grep -q "^__version__ = \"${VERSION}\"" semalume-py/python/semalume/__init__.py
 
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          args: --release --out dist --manifest-path semalume-python/Cargo.toml
+          args: --release --out dist --manifest-path semalume-py/Cargo.toml
 
       - uses: actions/upload-artifact@v4
         with:
@@ -217,7 +217,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: semalume-python
+          path: semalume-py
 
       - uses: actions/setup-python@v5
         if: matrix.arch == 'host'
@@ -252,11 +252,11 @@ jobs:
 
       - name: Resolver tests
         shell: bash
-        run: python semalume-python/tests/test_resolver.py
+        run: python semalume-py/tests/test_resolver.py
 
       - name: Runtime tests
         shell: bash
-        run: python semalume-python/tests/test_runtime.py
+        run: python semalume-py/tests/test_runtime.py
 
   # -- smoke tests: musllinux wheels install on musl distros only ----------
   smoke-musl:
@@ -272,7 +272,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: semalume-python
+          path: semalume-py
 
       - name: Checkout grammar fixtures
         run: git clone --depth 1 https://github.com/semalume/grammars.git grammars
@@ -292,6 +292,6 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io alpine:3.20 sh -c '
             apk add -q python3 py3-pip &&
             PIP_BREAK_SYSTEM_PACKAGES=1 pip3 install -q dist/*.whl &&
-            python3 semalume-python/tests/test_resolver.py &&
-            python3 semalume-python/tests/test_runtime.py
+            python3 semalume-py/tests/test_resolver.py &&
+            python3 semalume-py/tests/test_runtime.py
           '
