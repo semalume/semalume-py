@@ -1,7 +1,7 @@
 name: ci
 
 # Workspace layout matches the relative paths used by tests:
-#   <ws>/semalume-python  (this checkout)
+#   <ws>/semalume-py  (this checkout)
 #   <ws>/semalume-rs      (Cargo path dependency ../semalume-rs)
 #   <ws>/grammars         (vocabulary + formatting corpora)
 #   <ws>/build/artifacts  (compiled artifacts)
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: semalume-python
+          path: semalume-py
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -103,7 +103,7 @@ jobs:
           cp -R "$ROOTS/build/artifacts" "$WORKSPACE/build/artifacts"
 
       - name: Build wheel (PyO3 extension)
-        working-directory: semalume-python
+        working-directory: semalume-py
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install "maturin>=1.5,<2.0"
@@ -111,9 +111,9 @@ jobs:
           python3 -m pip install "$RUNNER_TEMP"/wheels/*.whl
 
       - name: Resolver tests (pure Python)
-        working-directory: semalume-python
+        working-directory: semalume-py
         run: python3 tests/test_resolver.py
 
       - name: Runtime tests (native extension)
-        working-directory: semalume-python
+        working-directory: semalume-py
         run: python3 tests/test_runtime.py
