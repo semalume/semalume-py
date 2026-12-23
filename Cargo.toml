@@ -1,6 +1,6 @@
 [package]
 name = "semalume-py"
-version = "0.1.12"
+version = "0.1.15"
 edition = "2021"
 description = "Python (PyO3) runtime for Semalume"
 license = "BSD-2-Clause"

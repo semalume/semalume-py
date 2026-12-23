@@ -68,7 +68,7 @@ from .semver import (
     satisfies,
 )
 
-__version__ = "0.1.12"
+__version__ = "0.1.15"
 
 # Friendly aliases
 resolve_language_from_cache = resolve_from_cache

@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "semalume-py"
-version = "0.1.12"
+version = "0.1.15"
 dependencies = [
  "pyo3",
  "semalume",
