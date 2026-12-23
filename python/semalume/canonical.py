@@ -2,8 +2,11 @@
 
 Canonical JSON is defined as: objects serialized with keys sorted in ascending
 code-point order at every nesting level, arrays retaining their order, UTF-8
-strings escaped minimally, integers only (no floating-point numbers), and no
-insignificant whitespace.
+strings escaped minimally (valid Unicode scalar values only; lone surrogates
+rejected), integers only within the IEEE-754 safe range (+/- (2**53 - 1);
+floating-point numbers and out-of-range integers rejected), and no
+insignificant whitespace. Shared golden vectors live in
+``grammars/conformance/canonical-json.json``.
 
 Checksums are ``sha256:<64 lowercase hex>`` over the canonical serialization of
 an envelope after removing the excluded top-level fields. The default excluded
@@ -17,6 +20,7 @@ import re
 
 from .errors import ChecksumMismatchError, ManifestError, checksum_mismatch_message
 
+MAX_SAFE_INTEGER = (1 << 53) - 1
 _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -71,6 +75,11 @@ def _write_string(text, out):
             out.append("\\t")
         elif ord(character) < 0x20:
             out.append("\\u%04x" % ord(character))
+        elif 0xD800 <= ord(character) <= 0xDFFF:
+            raise ManifestError(
+                "canonical JSON strings must be valid Unicode scalar values "
+                f"(lone surrogate U+{ord(character):04X})"
+            )
         else:
             out.append(character)
     out.append('"')
@@ -84,6 +93,11 @@ def _write_value(value, out, path):
     elif value is False:
         out.append("false")
     elif isinstance(value, int):
+        if value > MAX_SAFE_INTEGER or value < -MAX_SAFE_INTEGER:
+            raise ManifestError(
+                "canonical JSON integers must be within the safe range "
+                f"(+/-{MAX_SAFE_INTEGER}) (at {path}: {value!r})"
+            )
         out.append(str(value))
     elif isinstance(value, float):
         raise ManifestError(

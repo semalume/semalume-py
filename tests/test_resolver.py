@@ -1225,9 +1225,38 @@ def test_runtime_from_resolved_cache():
         )
 
 
+def test_canonical_conformance_vectors():
+    path = os.path.abspath(
+        os.path.join(REPO, "..", "grammars", "conformance", "canonical-json.json")
+    )
+    assert os.path.isfile(path), f"missing shared canonical conformance fixture: {path}"
+    with open(path, "r", encoding="utf-8") as handle:
+        fixture = json.load(handle)
+    assert fixture["kind"] == "semalume.canonical-json-conformance"
+    for vector in fixture["vectors"]:
+        value = json.loads(vector["input_json"])
+        assert canonical.canonical_json(value) == vector["canonical"], vector["name"]
+    for vector in fixture["checksum_vectors"]:
+        value = json.loads(vector["input_json"])
+        excluded = tuple(vector["excluded"])
+        stripped = {k: v for k, v in value.items() if k not in excluded}
+        assert canonical.canonical_json(stripped) == vector["canonical"], vector["name"]
+        assert canonical.compute_checksum(value, excluded=excluded) == vector["checksum"], vector["name"]
+    for vector in fixture["error_vectors"]:
+        try:
+            value = json.loads(vector["input_json"])
+            canonical.canonical_json(value)
+        except (semalume.ManifestError, ValueError):
+            pass
+        else:
+            raise AssertionError(f"{vector['name']} was accepted")
+    assert canonical.canonical_bytes({"a": 1}) == b'{"a":1}'
+
+
 def main():
     tests = [
         test_canonical_and_semver,
+        test_canonical_conformance_vectors,
         test_cache_root_resolution,
         test_cache_lookup_json,
         test_cache_checksum_failure,
