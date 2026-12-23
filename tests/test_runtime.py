@@ -127,4 +127,20 @@ for language in ("markdown", "adoc"):
         result = json.loads(block_runtime.format_json(case["input"], block_model, "on-type", None, None, case["offset"], case["typed"]))
         assert result["formatted"] == case["formatted"], (language, "on-type", case["name"])
 
+try:
+    runtime.tokenize('{"a": 1}', "no_such_entry")
+    raise AssertionError("unknown entry should raise")
+except semalume_py.NotFoundError as exc:
+    assert exc.code == "unknown_entry", exc.code
+    assert exc.payload["schema_version"] == "1.0.0"
+    assert exc.payload["code"] == "unknown_entry"
+    assert exc.details["entry"] == "no_such_entry"
+
+try:
+    runtime.semantic_tokens('{"a": 1}', "utf-7")
+    raise AssertionError("unsupported encoding should raise")
+except semalume_py.InputError as exc:
+    assert exc.code == "unsupported_encoding", exc.code
+    assert exc.details["encoding"] == "utf-7"
+
 print("python runtime ok")
