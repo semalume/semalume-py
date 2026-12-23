@@ -624,7 +624,6 @@ pub struct PresentationSpan {
 }
 
 #[pyclass]
-#[derive(Clone)]
 pub struct Presentation {
     #[pyo3(get)]
     pub kind: String,
@@ -640,12 +639,14 @@ pub struct Presentation {
     pub profile: Option<ProfileRef>,
     #[pyo3(get)]
     pub media: Vec<String>,
+    // Built once as a Python list; a `#[pyo3(get)]` Vec would clone the
+    // whole vector on every attribute access.
     #[pyo3(get)]
-    pub spans: Vec<PresentationSpan>,
+    pub spans: pyo3::Py<pyo3::types::PyList>,
 }
 
 impl Presentation {
-    pub fn from_value(value: &Value) -> Self {
+    pub fn from_value(py: Python<'_>, value: &Value) -> PyResult<Self> {
         let theme = value.get("theme").cloned().unwrap_or(Value::Null);
         let profile = value
             .get("profile")
@@ -654,7 +655,7 @@ impl Presentation {
                 id: str_field(item, "id"),
                 checksum: str_field(item, "checksum"),
             });
-        let spans = value
+        let spans: Vec<PresentationSpan> = value
             .get("spans")
             .and_then(Value::as_array)
             .map(|items| {
@@ -674,7 +675,7 @@ impl Presentation {
                     .collect()
             })
             .unwrap_or_default();
-        Self {
+        Ok(Self {
             kind: str_field(value, "kind"),
             schema_version: str_field(value, "schema_version"),
             medium: str_field(value, "medium"),
@@ -686,8 +687,8 @@ impl Presentation {
             },
             profile,
             media: string_list(value.get("media")),
-            spans,
-        }
+            spans: pyo3::types::PyList::new(py, spans)?.unbind(),
+        })
     }
 }
 

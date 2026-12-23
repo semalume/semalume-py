@@ -1,12 +1,12 @@
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyList};
 use semalume::format::{
     apply_edits, format_document, format_on_type, format_range, FormattingModel,
 };
 use semalume::present::{
-    render_docx, render_docx_xml, render_editor_tokens, render_latex, render_pdf,
-    render_presentation_json, StyleContext,
+    presentation_value, render_docx, render_docx_xml, render_editor_tokens, render_latex,
+    render_pdf, StyleContext,
 };
 use semalume::semtokens;
 use semalume::{serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArtifact, Vocabulary};
@@ -56,33 +56,39 @@ pub struct TokenStream {
     pub language: String,
     #[pyo3(get)]
     pub entry: String,
+    // Python lists are built once at construction; a `#[pyo3(get)]` Vec
+    // would clone the whole vector on every attribute access.
     #[pyo3(get)]
-    pub tokens: Vec<Token>,
+    pub tokens: Py<PyList>,
     #[pyo3(get)]
-    pub diagnostics: Vec<StreamDiagnostic>,
+    pub diagnostics: Py<PyList>,
     #[pyo3(get)]
     pub canonical_json: String,
+    token_spans: Vec<(usize, usize)>,
 }
 
 #[pymethods]
 impl TokenStream {
     fn reconstructs(&self, input: &str) -> bool {
         let mut cursor = 0usize;
-        for token in &self.tokens {
-            if token.offset != cursor {
+        for (offset, length) in &self.token_spans {
+            if *offset != cursor {
                 return false;
             }
-            cursor += token.length;
+            cursor += length;
         }
         cursor == input.len()
     }
 
-    fn errors(&self) -> Vec<StreamDiagnostic> {
-        self.diagnostics
-            .iter()
-            .filter(|item| item.severity == "error")
-            .cloned()
-            .collect()
+    fn errors(&self, py: Python<'_>) -> PyResult<Vec<StreamDiagnostic>> {
+        let mut out = Vec::new();
+        for item in self.diagnostics.bind(py) {
+            let diagnostic = item.cast::<StreamDiagnostic>()?.borrow();
+            if diagnostic.severity == "error" {
+                out.push(diagnostic.clone());
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -166,25 +172,34 @@ impl Runtime {
     }
 
     #[pyo3(signature = (input, entry=None))]
-    pub fn tokenize(&self, input: &str, entry: Option<&str>) -> PyResult<TokenStream> {
+    pub fn tokenize(
+        &self,
+        py: Python<'_>,
+        input: &str,
+        entry: Option<&str>,
+    ) -> PyResult<TokenStream> {
         let stream = self
             .lexicon
             .tokenize(&self.language, entry, input)
             .map_err(err)?;
-        let tokens = stream
+        let mut token_spans = Vec::with_capacity(stream.tokens.len());
+        let tokens: Vec<Token> = stream
             .tokens
             .iter()
-            .map(|token| Token {
-                offset: token.offset,
-                length: token.length,
-                line: token.line,
-                column: token.column,
-                role: token.role.clone(),
-                modifiers: token.modifiers.clone(),
-                language: token.language.clone(),
+            .map(|token| {
+                token_spans.push((token.offset, token.length));
+                Token {
+                    offset: token.offset,
+                    length: token.length,
+                    line: token.line,
+                    column: token.column,
+                    role: token.role.clone(),
+                    modifiers: token.modifiers.clone(),
+                    language: token.language.clone(),
+                }
             })
             .collect();
-        let diagnostics = stream
+        let diagnostics: Vec<StreamDiagnostic> = stream
             .diagnostics
             .iter()
             .map(StreamDiagnostic::from_engine)
@@ -192,9 +207,10 @@ impl Runtime {
         Ok(TokenStream {
             language: stream.language.clone(),
             entry: stream.entry.clone(),
-            tokens,
-            diagnostics,
+            tokens: PyList::new(py, tokens)?.unbind(),
+            diagnostics: PyList::new(py, diagnostics)?.unbind(),
             canonical_json: stream.canonical_json(),
+            token_spans,
         })
     }
 
@@ -205,6 +221,7 @@ impl Runtime {
         Ok(serialize::render_html(&stream, input, &theme))
     }
 
+
     #[pyo3(signature = (input, theme_json, vocabulary_json, profile_json=None, entry=None))]
     pub fn present_json(
         &self,
@@ -214,15 +231,8 @@ impl Runtime {
         profile_json: Option<&str>,
         entry: Option<&str>,
     ) -> PyResult<String> {
-        let (theme, vocabulary, profile) =
-            load_style_context_inputs(theme_json, vocabulary_json, profile_json).map_err(err)?;
-        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
-        let context = StyleContext {
-            theme: &theme,
-            vocabulary: &vocabulary,
-            profile: profile.as_ref(),
-        };
-        Ok(render_presentation_json(&stream, input, &context))
+        let value = self.present_value(input, theme_json, vocabulary_json, profile_json, entry)?;
+        Ok(value.to_string())
     }
 
     #[pyo3(signature = (input, theme_json, vocabulary_json, profile_json=None, entry=None))]
@@ -307,6 +317,7 @@ impl Runtime {
         Ok(render_docx_xml(&stream, input, &context))
     }
 
+
     #[pyo3(signature = (input, encoding="utf-16", entry=None))]
     pub fn semantic_tokens_json(
         &self,
@@ -314,22 +325,9 @@ impl Runtime {
         encoding: &str,
         entry: Option<&str>,
     ) -> PyResult<String> {
-        let encoding = PositionEncoding::parse(encoding)
-            .ok_or_else(|| err(format!("unsupported encoding: {encoding}")))?;
-        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
-        let data = semtokens::encode_full(&stream.tokens, input, encoding);
-        let value = serde_json::json!({
-            "kind": "semalume.semantic-tokens",
-            "encoding": encoding.name(),
-            "resultId": semtokens::result_id(&semalume::cst::text_hash(input), encoding),
-            "legend": {
-                "tokenTypes": semtokens::TOKEN_TYPES,
-                "tokenModifiers": semtokens::TOKEN_MODIFIERS,
-            },
-            "data": data,
-        });
-        Ok(serde_json::to_string(&value).map_err(err)?)
+        Ok(self.semantic_tokens_value(input, encoding, entry)?.to_string())
     }
+
 
     #[pyo3(signature = (input, encoding="utf-16", entry=None))]
     pub fn editor_tokens_json(
@@ -338,12 +336,10 @@ impl Runtime {
         encoding: &str,
         entry: Option<&str>,
     ) -> PyResult<String> {
-        let encoding = PositionEncoding::parse(encoding)
-            .ok_or_else(|| err(format!("unsupported encoding: {encoding}")))?;
-        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
-        let value = render_editor_tokens(&stream, input, encoding);
-        Ok(serde_json::to_string(&value).map_err(err)?)
+        Ok(self.editor_tokens_value(input, encoding, entry)?.to_string())
     }
+
+    #[allow(clippy::too_many_arguments)]
 
     #[pyo3(signature = (input, model_json=None, mode="full", start=None, end=None, offset=None, typed=None, entry=None))]
     #[allow(clippy::too_many_arguments)]
@@ -358,39 +354,7 @@ impl Runtime {
         typed: Option<&str>,
         entry: Option<&str>,
     ) -> PyResult<String> {
-        let model = match model_json {
-            Some(json) => FormattingModel::from_json(json).map_err(err)?,
-            None => FormattingModel::generic(&self.language),
-        };
-        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
-        let edits = match mode {
-            "range" => format_range(
-                &stream,
-                input,
-                &model,
-                start.unwrap_or(0),
-                end.unwrap_or(input.len()),
-            ),
-            "on-type" => format_on_type(
-                &stream,
-                input,
-                &model,
-                offset.unwrap_or(0),
-                typed.unwrap_or(""),
-            ),
-            _ => format_document(&stream, input, &model),
-        }
-        .map_err(err)?;
-        let formatted = apply_edits(input, &edits);
-        let value = serde_json::json!({
-            "kind": "semalume.format-edits",
-            "schema_version": "1.0.0",
-            "language": self.language,
-            "mode": mode,
-            "edits": edits,
-            "formatted": formatted,
-        });
-        Ok(serde_json::to_string(&value).map_err(err)?)
+        Ok(self.format_value(input, model_json, mode, start, end, offset, typed, entry)?.to_string())
     }
 
     #[pyo3(signature = (input, entry=None))]
@@ -405,15 +369,15 @@ impl Runtime {
     #[pyo3(signature = (input, theme_json, vocabulary_json, profile_json=None, entry=None))]
     pub fn present(
         &self,
+        py: Python<'_>,
         input: &str,
         theme_json: &str,
         vocabulary_json: &str,
         profile_json: Option<&str>,
         entry: Option<&str>,
     ) -> PyResult<Presentation> {
-        let raw = self.present_json(input, theme_json, vocabulary_json, profile_json, entry)?;
-        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
-        Ok(Presentation::from_value(&value))
+        let value = self.present_value(input, theme_json, vocabulary_json, profile_json, entry)?;
+        Presentation::from_value(py, &value)
     }
 
     #[pyo3(signature = (input, encoding="utf-16", entry=None))]
@@ -423,8 +387,7 @@ impl Runtime {
         encoding: &str,
         entry: Option<&str>,
     ) -> PyResult<SemanticTokens> {
-        let raw = self.semantic_tokens_json(input, encoding, entry)?;
-        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        let value = self.semantic_tokens_value(input, encoding, entry)?;
         Ok(SemanticTokens::from_value(&value))
     }
 
@@ -435,8 +398,7 @@ impl Runtime {
         encoding: &str,
         entry: Option<&str>,
     ) -> PyResult<EditorTokens> {
-        let raw = self.editor_tokens_json(input, encoding, entry)?;
-        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        let value = self.editor_tokens_value(input, encoding, entry)?;
         Ok(EditorTokens::from_value(&value))
     }
 
@@ -453,8 +415,7 @@ impl Runtime {
         typed: Option<&str>,
         entry: Option<&str>,
     ) -> PyResult<FormatResult> {
-        let raw = self.format_json(input, model_json, mode, start, end, offset, typed, entry)?;
-        let value: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        let value = self.format_value(input, model_json, mode, start, end, offset, typed, entry)?;
         Ok(FormatResult::from_value(&value))
     }
 
@@ -504,6 +465,105 @@ impl Runtime {
             &vocabulary,
             profile.as_ref(),
         ))
+    }
+}
+
+// Typed payloads are built from the engine values directly; the JSON
+// strings are a single serialization of the same value, never a re-parse.
+impl Runtime {
+    fn present_value(
+        &self,
+        input: &str,
+        theme_json: &str,
+        vocabulary_json: &str,
+        profile_json: Option<&str>,
+        entry: Option<&str>,
+    ) -> PyResult<serde_json::Value> {
+        let (theme, vocabulary, profile) =
+            load_style_context_inputs(theme_json, vocabulary_json, profile_json).map_err(err)?;
+        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
+        let context = StyleContext {
+            theme: &theme,
+            vocabulary: &vocabulary,
+            profile: profile.as_ref(),
+        };
+        Ok(presentation_value(&stream, input, &context))
+    }
+    fn semantic_tokens_value(
+        &self,
+        input: &str,
+        encoding: &str,
+        entry: Option<&str>,
+    ) -> PyResult<serde_json::Value> {
+        let encoding = PositionEncoding::parse(encoding)
+            .ok_or_else(|| err(format!("unsupported encoding: {encoding}")))?;
+        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
+        let data = semtokens::encode_full(&stream.tokens, input, encoding);
+        Ok(serde_json::json!({
+            "kind": "semalume.semantic-tokens",
+            "encoding": encoding.name(),
+            "resultId": semtokens::result_id(&semalume::cst::text_hash(input), encoding),
+            "legend": {
+                "tokenTypes": semtokens::TOKEN_TYPES,
+                "tokenModifiers": semtokens::TOKEN_MODIFIERS,
+            },
+            "data": data,
+        }))
+    }
+    fn editor_tokens_value(
+        &self,
+        input: &str,
+        encoding: &str,
+        entry: Option<&str>,
+    ) -> PyResult<serde_json::Value> {
+        let encoding = PositionEncoding::parse(encoding)
+            .ok_or_else(|| err(format!("unsupported encoding: {encoding}")))?;
+        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
+        Ok(render_editor_tokens(&stream, input, encoding))
+    }
+    fn format_value(
+        &self,
+        input: &str,
+        model_json: Option<&str>,
+        mode: &str,
+        start: Option<usize>,
+        end: Option<usize>,
+        offset: Option<usize>,
+        typed: Option<&str>,
+        entry: Option<&str>,
+    ) -> PyResult<serde_json::Value> {
+        let model = match model_json {
+            Some(json) => FormattingModel::from_json(json).map_err(err)?,
+            None => FormattingModel::generic(&self.language),
+        };
+        let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
+        let edits = match mode {
+            "range" => format_range(
+                &stream,
+                input,
+                &model,
+                start.unwrap_or(0),
+                end.unwrap_or(input.len()),
+            ),
+            "on-type" => format_on_type(
+                &stream,
+                input,
+                &model,
+                offset.unwrap_or(0),
+                typed.unwrap_or(""),
+            ),
+            _ => format_document(&stream, input, &model),
+        }
+        .map_err(err)?;
+        let formatted = apply_edits(input, &edits);
+        Ok(serde_json::json!({
+            "kind": "semalume.format-edits",
+            "schema_version": "1.0.0",
+            "language": self.language,
+            "mode": mode,
+            "edits": edits,
+            "formatted": formatted,
+        }))
     }
 }
 
