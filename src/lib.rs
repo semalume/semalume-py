@@ -384,6 +384,7 @@ impl Runtime {
         let formatted = apply_edits(input, &edits);
         let value = serde_json::json!({
             "kind": "semalume.format-edits",
+            "schema_version": "1.0.0",
             "language": self.language,
             "mode": mode,
             "edits": edits,
