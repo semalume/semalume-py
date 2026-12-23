@@ -178,6 +178,8 @@ jobs:
           if [ -z "$VERSION" ]; then exit 0; fi
           perl -pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/' \
             semalume-py/Cargo.toml semalume-py/pyproject.toml
+          perl -0777 -pi -e 's/(name = "semalume-py"\nversion = ")[^"]+"/$1$ENV{VERSION}"/' \
+            semalume-py/Cargo.lock
           perl -pi -e 's/^__version__ = "[^"]+"/__version__ = "$ENV{VERSION}"/' \
             semalume-py/python/semalume/__init__.py
           grep -q "^version = \"${VERSION}\"" semalume-py/pyproject.toml
