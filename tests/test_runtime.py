@@ -143,4 +143,40 @@ except semalume_py.InputError as exc:
     assert exc.code == "unsupported_encoding", exc.code
     assert exc.details["encoding"] == "utf-7"
 
+conformance_dir = os.path.join(ROOT, "grammars", "conformance")
+format_fixture = json.load(open(os.path.join(conformance_dir, "format-result.json"), encoding="utf-8"))
+format_profile = format_fixture["profile"]
+json_model = read("build", "artifacts", "formatting", "json.smlf.json")
+for vector in format_fixture["vectors"]:
+    result = json.loads(runtime.format_json(vector["input"], json_model))
+    assert result["formatted"] == vector["formatted"], vector["name"]
+    assert len(result["edits"]) == vector["edit_count"], vector["name"]
+    for field in format_profile["result_fields"]:
+        assert field in result, (vector["name"], field)
+    assert result["kind"] == format_profile["kind"], vector["name"]
+    for edit in result["edits"]:
+        for field in format_profile["edit_fields"]:
+            assert field in edit, (vector["name"], field)
+
+error_fixture = json.load(open(os.path.join(conformance_dir, "engine-errors.json"), encoding="utf-8"))
+error_profile = error_fixture["profile"]
+error_vectors = {vector["code"]: vector for vector in error_fixture["vectors"]}
+for code, trigger_args, expected_class in (
+    ("unknown_entry", ('{"a": 1}', "no_such_entry"), semalume_py.NotFoundError),
+    ("unsupported_encoding", ('{"a": 1}', "utf-7"), semalume_py.InputError),
+):
+    try:
+        if code == "unknown_entry":
+            runtime.tokenize(*trigger_args)
+        else:
+            runtime.semantic_tokens(*trigger_args)
+        raise AssertionError(f"{code} should raise")
+    except expected_class as exc:
+        assert exc.code == code, exc.code
+        assert exc.payload["schema_version"] == error_profile["schema_version"]
+        for field in error_profile["payload_fields"]:
+            assert field in exc.payload, field
+        for key, value in error_vectors[code]["details"].items():
+            assert exc.details[key] == value, (code, key)
+
 print("python runtime ok")
