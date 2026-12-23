@@ -1,4 +1,4 @@
-use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList};
 use semalume::format::{
@@ -14,6 +14,71 @@ use semalume::{serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArt
 mod models;
 use models::*;
 
+pyo3::create_exception!(semalume_py, EngineError, PyException);
+pyo3::create_exception!(semalume_py, SchemaError, EngineError);
+pyo3::create_exception!(semalume_py, ChecksumError, EngineError);
+pyo3::create_exception!(semalume_py, CompatibilityError, EngineError);
+pyo3::create_exception!(semalume_py, GrammarError, EngineError);
+pyo3::create_exception!(semalume_py, InputError, EngineError);
+pyo3::create_exception!(semalume_py, NotFoundError, EngineError);
+pyo3::create_exception!(semalume_py, MissingArtifactError, EngineError);
+pyo3::create_exception!(semalume_py, InvalidArtifactError, EngineError);
+pyo3::create_exception!(semalume_py, IoError, EngineError);
+
+fn error_class_for_code(code: &str) -> &'static str {
+    match code {
+        "io" => "IoError",
+        "json" | "artifact_kind" | "unsupported_schema" | "missing_field"
+        | "invalid_manifest" | "unsupported_manifest_schema" | "invalid_canonical" => "SchemaError",
+        "checksum_mismatch" | "blob_checksum_mismatch" | "artifact_checksum_mismatch" => {
+            "ChecksumError"
+        }
+        "runtime_incompatible" | "vocabulary_version_mismatch" => "CompatibilityError",
+        "grammar_pairing" => "GrammarError",
+        "artifact_not_installed" => "MissingArtifactError",
+        "unknown_entry" | "unknown_language" | "unknown_document" => "NotFoundError",
+        "invalid_theme" | "invalid_lint" => "InvalidArtifactError",
+        "parse_failed" | "invalid_delegate" | "invalid_edit" | "version_constraint"
+        | "lock_mismatch" | "unsupported_encoding" => "InputError",
+        _ => "EngineError",
+    }
+}
+
+fn python_error(error: semalume::SemalumeError) -> PyErr {
+    let code = error.code();
+    let message = error.to_string();
+    let payload = error.payload();
+    let payload_json = payload.to_string();
+    let details_json = payload["details"].to_string();
+    let raised = match error_class_for_code(code) {
+        "IoError" => IoError::new_err(message),
+        "SchemaError" => SchemaError::new_err(message),
+        "ChecksumError" => ChecksumError::new_err(message),
+        "CompatibilityError" => CompatibilityError::new_err(message),
+        "GrammarError" => GrammarError::new_err(message),
+        "InputError" => InputError::new_err(message),
+        "NotFoundError" => NotFoundError::new_err(message),
+        "MissingArtifactError" => MissingArtifactError::new_err(message),
+        "InvalidArtifactError" => InvalidArtifactError::new_err(message),
+        _ => EngineError::new_err(message),
+    };
+    Python::attach(|py| {
+        if let Ok(json) = py.import("json") {
+            if let Ok(loads) = json.getattr("loads") {
+                let value = raised.value(py);
+                let _ = value.setattr("code", code);
+                if let Ok(payload_obj) = loads.call1((payload_json.as_str(),)) {
+                    let _ = value.setattr("payload", payload_obj);
+                }
+                if let Ok(details_obj) = loads.call1((details_json.as_str(),)) {
+                    let _ = value.setattr("details", details_obj);
+                }
+            }
+        }
+    });
+    raised
+}
+
 fn load_style_context_inputs(
     theme_json: &str,
     vocabulary_json: &str,
@@ -27,8 +92,8 @@ fn load_style_context_inputs(
     Ok((theme, vocabulary, profile))
 }
 
-fn err<E: std::fmt::Display>(e: E) -> PyErr {
-    PyRuntimeError::new_err(e.to_string())
+fn err<E: Into<semalume::SemalumeError>>(e: E) -> PyErr {
+    python_error(e.into())
 }
 
 #[pyclass]
@@ -162,7 +227,11 @@ impl Runtime {
         let loaded = self
             .lexicon
             .language(&self.language)
-            .ok_or_else(|| err(format!("unknown language: {}", self.language)))?;
+            .ok_or_else(|| {
+                err(semalume::SemalumeError::UnknownLanguage {
+                    language: self.language.clone(),
+                })
+            })?;
         Ok(semalume::semstream::semantic_stream_canonical_json(
             &stream,
             input,
@@ -496,7 +565,9 @@ impl Runtime {
         entry: Option<&str>,
     ) -> PyResult<serde_json::Value> {
         let encoding = PositionEncoding::parse(encoding)
-            .ok_or_else(|| err(format!("unsupported encoding: {encoding}")))?;
+            .ok_or_else(|| err(semalume::SemalumeError::UnsupportedEncoding {
+                encoding: encoding.to_string(),
+            }))?;
         let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
         let data = semtokens::encode_full(&stream.tokens, input, encoding);
         Ok(serde_json::json!({
@@ -517,7 +588,9 @@ impl Runtime {
         entry: Option<&str>,
     ) -> PyResult<serde_json::Value> {
         let encoding = PositionEncoding::parse(encoding)
-            .ok_or_else(|| err(format!("unsupported encoding: {encoding}")))?;
+            .ok_or_else(|| err(semalume::SemalumeError::UnsupportedEncoding {
+                encoding: encoding.to_string(),
+            }))?;
         let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
         Ok(render_editor_tokens(&stream, input, encoding))
     }
@@ -533,7 +606,12 @@ impl Runtime {
         entry: Option<&str>,
     ) -> PyResult<serde_json::Value> {
         let model = match model_json {
-            Some(json) => FormattingModel::from_json(json).map_err(err)?,
+            Some(json) => FormattingModel::from_json(json).map_err(|detail| {
+                err(semalume::SemalumeError::InvalidManifest {
+                    kind: "formatting".to_string(),
+                    detail,
+                })
+            })?,
             None => FormattingModel::generic(&self.language),
         };
         let stream = self.lexicon.tokenize(&self.language, entry, input).map_err(err)?;
@@ -554,7 +632,7 @@ impl Runtime {
             ),
             _ => format_document(&stream, input, &model),
         }
-        .map_err(err)?;
+        .map_err(|detail| err(semalume::SemalumeError::InvalidEdit { detail }))?;
         let formatted = apply_edits(input, &edits);
         Ok(serde_json::json!({
             "kind": "semalume.format-edits",
@@ -569,6 +647,17 @@ impl Runtime {
 
 #[pymodule]
 fn semalume_py(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = module.py();
+    module.add("EngineError", py.get_type::<EngineError>())?;
+    module.add("SchemaError", py.get_type::<SchemaError>())?;
+    module.add("ChecksumError", py.get_type::<ChecksumError>())?;
+    module.add("CompatibilityError", py.get_type::<CompatibilityError>())?;
+    module.add("GrammarError", py.get_type::<GrammarError>())?;
+    module.add("InputError", py.get_type::<InputError>())?;
+    module.add("NotFoundError", py.get_type::<NotFoundError>())?;
+    module.add("MissingArtifactError", py.get_type::<MissingArtifactError>())?;
+    module.add("InvalidArtifactError", py.get_type::<InvalidArtifactError>())?;
+    module.add("IoError", py.get_type::<IoError>())?;
     module.add_class::<Runtime>()?;
     module.add_class::<Token>()?;
     module.add_class::<TokenStream>()?;
