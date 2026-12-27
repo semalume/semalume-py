@@ -225,4 +225,22 @@ for vector in token_fixture["vectors"]:
         actual_diagnostics.append(record)
     assert actual_diagnostics == vector["diagnostics"], (vector["name"], actual_diagnostics, vector["diagnostics"])
 
-print("python runtime ok")
+prepared_runtime = semalume_py.Runtime(grammar, classification)
+prepared = prepared_runtime.precompile()
+assert prepared > 0, prepared
+assert prepared_runtime.precompile() == prepared
+batch_inputs = [
+    '{"a": [1, true, null], "b": "x\\n"}',
+    '{"nested": {"a": [{"b": 1}, {"c": 2}]}}',
+    '{"unicode": "é😀", "empty": []}',
+    '{"a": 1} garbage',
+    '{"unterminated": [1, 2,',
+]
+batch = prepared_runtime.tokenize_batch(batch_inputs)
+assert len(batch) == len(batch_inputs), len(batch)
+for actual, input_text in zip(batch, batch_inputs):
+    expected = prepared_runtime.tokenize(input_text)
+    assert actual.canonical_json == expected.canonical_json, input_text
+    assert actual.reconstructs(input_text), input_text
+print(f"python runtime ok ({prepared} prepared plans, {len(batch)} batch streams)")
+

@@ -163,6 +163,42 @@ pub struct Runtime {
     language: String,
 }
 
+fn convert_token_stream(
+    py: Python<'_>,
+    stream: semalume::TokenStream,
+) -> PyResult<TokenStream> {
+    let mut token_spans = Vec::with_capacity(stream.tokens.len());
+    let tokens: Vec<Token> = stream
+        .tokens
+        .iter()
+        .map(|token| {
+            token_spans.push((token.offset, token.length));
+            Token {
+                offset: token.offset,
+                length: token.length,
+                line: token.line,
+                column: token.column,
+                role: token.role.clone(),
+                modifiers: token.modifiers.clone(),
+                language: token.language.clone(),
+            }
+        })
+        .collect();
+    let diagnostics: Vec<StreamDiagnostic> = stream
+        .diagnostics
+        .iter()
+        .map(StreamDiagnostic::from_engine)
+        .collect();
+    Ok(TokenStream {
+        language: stream.language.clone(),
+        entry: stream.entry.clone(),
+        tokens: PyList::new(py, tokens)?.unbind(),
+        diagnostics: PyList::new(py, diagnostics)?.unbind(),
+        canonical_json: stream.canonical_json(),
+        token_spans,
+    })
+}
+
 #[pymethods]
 impl Runtime {
     #[new]
@@ -251,36 +287,29 @@ impl Runtime {
             .lexicon
             .tokenize(&self.language, entry, input)
             .map_err(err)?;
-        let mut token_spans = Vec::with_capacity(stream.tokens.len());
-        let tokens: Vec<Token> = stream
-            .tokens
+        convert_token_stream(py, stream)
+    }
+
+    pub fn precompile(&self) -> usize {
+        self.lexicon.precompile()
+    }
+
+    #[pyo3(signature = (inputs, entry=None))]
+    pub fn tokenize_batch(
+        &self,
+        py: Python<'_>,
+        inputs: Vec<String>,
+        entry: Option<&str>,
+    ) -> PyResult<Vec<TokenStream>> {
+        let requests: Vec<(&str, Option<&str>, &str)> = inputs
             .iter()
-            .map(|token| {
-                token_spans.push((token.offset, token.length));
-                Token {
-                    offset: token.offset,
-                    length: token.length,
-                    line: token.line,
-                    column: token.column,
-                    role: token.role.clone(),
-                    modifiers: token.modifiers.clone(),
-                    language: token.language.clone(),
-                }
-            })
+            .map(|input| (self.language.as_str(), entry, input.as_str()))
             .collect();
-        let diagnostics: Vec<StreamDiagnostic> = stream
-            .diagnostics
-            .iter()
-            .map(StreamDiagnostic::from_engine)
-            .collect();
-        Ok(TokenStream {
-            language: stream.language.clone(),
-            entry: stream.entry.clone(),
-            tokens: PyList::new(py, tokens)?.unbind(),
-            diagnostics: PyList::new(py, diagnostics)?.unbind(),
-            canonical_json: stream.canonical_json(),
-            token_spans,
-        })
+        self.lexicon
+            .tokenize_batch(&requests)
+            .into_iter()
+            .map(|stream| convert_token_stream(py, stream.map_err(err)?))
+            .collect()
     }
 
     #[pyo3(signature = (input, theme_json, entry=None))]
