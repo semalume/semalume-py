@@ -179,4 +179,50 @@ for code, trigger_args, expected_class in (
         for key, value in error_vectors[code]["details"].items():
             assert exc.details[key] == value, (code, key)
 
+token_fixture = json.load(open(os.path.join(conformance_dir, "token-stream.json"), encoding="utf-8"))
+for vector in token_fixture["vectors"]:
+    language = vector["language"]
+    embedded = []
+    for embedded_language in vector.get("embedded", []):
+        embedded.append({
+            "language": embedded_language,
+            "grammar_json": read("build", "artifacts", "languages", embedded_language, f"{embedded_language}.parg.json"),
+            "classification_json": read("build", "artifacts", "languages", embedded_language, f"{embedded_language}.smls.json"),
+        })
+    parity_runtime = semalume_py.Runtime(
+        read("build", "artifacts", "languages", language, f"{language}.parg.json"),
+        read("build", "artifacts", "languages", language, f"{language}.smls.json"),
+        language,
+        json.dumps(embedded) if embedded else None,
+    )
+    stream = parity_runtime.tokenize(vector["input"])
+    actual_tokens = []
+    for token in stream.tokens:
+        record = {
+            "offset": token.offset,
+            "length": token.length,
+            "line": token.line,
+            "column": token.column,
+            "role": token.role,
+            "modifiers": list(token.modifiers),
+        }
+        if token.language is not None:
+            record["language"] = token.language
+        actual_tokens.append(record)
+    assert actual_tokens == vector["tokens"], (vector["name"], actual_tokens, vector["tokens"])
+    actual_diagnostics = []
+    for diagnostic in stream.diagnostics:
+        record = {
+            "code": diagnostic.code,
+            "severity": diagnostic.severity,
+            "message": diagnostic.message,
+            "offset": diagnostic.offset,
+            "endOffset": diagnostic.end_offset,
+            "line": diagnostic.line,
+            "column": diagnostic.column,
+        }
+        record = {key: value for key, value in record.items() if value is not None}
+        actual_diagnostics.append(record)
+    assert actual_diagnostics == vector["diagnostics"], (vector["name"], actual_diagnostics, vector["diagnostics"])
+
 print("python runtime ok")

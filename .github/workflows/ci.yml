@@ -67,10 +67,10 @@ jobs:
           mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
 
           # Transitive embedded-language closure of the languages used by tests
-          # (json, markdown, adoc, html, css, javascript).
+          # (json, markdown, adoc, html, css, javascript, ruby, python).
           ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
           workspace = ARGV[0]
-          queue = %w[json markdown adoc html css javascript]
+          queue = %w[json markdown adoc html css javascript ruby python]
           seen = {}
           until queue.empty?
             id = queue.shift
