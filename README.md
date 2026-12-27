@@ -34,6 +34,8 @@ Methods on `Runtime` (classes: `Runtime`, `Token`, `TokenStream`):
 
 - `tokenize(input, entry=None)` → `TokenStream` (`tokens`, typed `diagnostics` →
   `StreamDiagnostic`, `reconstructs`, `errors`)
+- `tokenize_batch(inputs, entry=None)` → ordered `list[TokenStream]`; `precompile()` →
+  number of prepared PARG plans
 - `semantic_stream(input, entry=None)` → `SemanticStream` (`source`, `provenance`, `tokens`,
   `diagnostics`, `id`, `reconstructs`)
 - `present(input, theme_json, vocabulary_json, profile_json=None, entry=None)` → `Presentation`
