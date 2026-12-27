@@ -66,11 +66,14 @@ jobs:
           ROOTS="$RUNNER_TEMP/semalume-roots"
           mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
 
-          # Transitive embedded-language closure of the languages used by tests
-          # (json, markdown, adoc, html, css, javascript, ruby, python).
+          # Transitive embedded-language closure of the languages used by the
+          # runtime tests and the corpus-scale token-stream fixture.
           ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
           workspace = ARGV[0]
-          queue = %w[json markdown adoc html css javascript ruby python]
+          queue = %w[
+            json markdown adoc html css javascript ruby python
+            yaml xml sql c cpp java go rust typescript
+          ]
           seen = {}
           until queue.empty?
             id = queue.shift
