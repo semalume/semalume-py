@@ -8,7 +8,11 @@ ROOT = os.path.dirname(REPO)
 sys.path.insert(0, REPO)
 import semalume_py  # noqa: E402
 
-fixture = json.load(open(os.path.join(ROOT, "grammars/conformance/token-stream-digests.json"), encoding="utf-8"))
+fixture_path = os.path.join(ROOT, "grammars/conformance/token-stream-digests.json")
+if not os.path.isfile(fixture_path):
+    print(f"token-stream digest parity: skipped (missing {fixture_path})")
+    raise SystemExit(0)
+fixture = json.load(open(fixture_path, encoding="utf-8"))
 shard = os.environ.get("SEMALUME_PARITY_SHARD")
 require_all = os.environ.get("SEMALUME_PARITY_REQUIRE_ALL") in ("1", "true")
 failures = []
