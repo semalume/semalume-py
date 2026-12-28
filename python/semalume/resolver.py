@@ -62,10 +62,12 @@ SUPPORTED_SCHEMA_MAJOR = 1
 _RUNTIME_VERSION_FALLBACK = "0.1.3"
 _OBJECT_PATH_RE = re.compile(r"(?:^|/)objects/sha256/([0-9a-f]{64})/")
 _LANGUAGE_ROLES = ("package", "grammar", "semantics")
+_LANGUAGE_OPTIONAL_ROLES = ("compiled",)
 _LANGUAGE_FILENAMES = {
     "package": "{id}.package.json",
     "grammar": "{id}.parg.json",
     "semantics": "{id}.smls.json",
+    "compiled": "{id}.compiled.json",
 }
 _KINDS = ("language", "theme", "formatting")
 
@@ -312,6 +314,32 @@ def _verify_language_payload(
             digest,
             subject=f"{label} {role}",
         )
+    for role in _LANGUAGE_OPTIONAL_ROLES:
+        if role not in blobs:
+            continue
+        digest = sha256_digest(blobs[role])
+        actual_file_sha[role] = digest
+        expected = expected_file_sha.get(role)
+        if expected is not None:
+            require_sha256(expected, field=f"file_sha256.{role}", subject=label)
+            if digest != expected:
+                raise ChecksumMismatchError(
+                    checksum_mismatch_message(
+                        f"{label} {role} file bytes",
+                        expected,
+                        digest,
+                        paths.get(role),
+                    ),
+                    expected=expected,
+                    actual=digest,
+                    subject=label,
+                    path=paths.get(role),
+                )
+        _verify_object_path_digest(
+            rel_paths.get(role),
+            digest,
+            subject=f"{label} {role}",
+        )
 
     package_doc = _parse_json_object(
         blobs["package"], subject=f"{label} package", path=paths.get("package")
@@ -536,6 +564,85 @@ def _verify_language_payload(
 
     direct_embedded = _direct_embedded_ids(semantics_doc, label=label)
 
+    if "compiled" in blobs:
+        compiled_doc = _parse_json_object(
+            blobs["compiled"],
+            subject=f"{label} compiled plan",
+            path=paths.get("compiled"),
+        )
+        if compiled_doc.get("kind") != "semalume.compiled-plan":
+            raise ManifestError(
+                f"{label} compiled plan kind is {compiled_doc.get('kind')!r}, "
+                "expected 'semalume.compiled-plan'"
+            )
+        _check_schema_version(
+            compiled_doc,
+            label=f"{label} compiled plan",
+            supported=supported_majors,
+            required=True,
+        )
+        if compiled_doc.get("plan_format_version") != 1:
+            raise CompatibilityError(
+                f"{label} compiled plan format version "
+                f"{compiled_doc.get('plan_format_version')!r} is not supported",
+                kind="schema",
+            )
+        verify_canonical_checksum(
+            compiled_doc,
+            stored_field="checksum",
+            excluded=("checksum",),
+            subject=f"{label} compiled plan",
+            path=paths.get("compiled"),
+            require_stored=True,
+        )
+        if compiled_doc.get("main_language") != language_id:
+            raise ManifestError(
+                f"{label} compiled plan main_language is "
+                f"{compiled_doc.get('main_language')!r}, expected {language_id!r}"
+            )
+        compiled_ids = [
+            item.get("id")
+            for item in (compiled_doc.get("languages") or [])
+            if isinstance(item, dict)
+        ]
+        if language_id not in compiled_ids:
+            raise ManifestError(
+                f"{label} compiled plan does not contain language {language_id!r}"
+            )
+        compiled_sources = [
+            item
+            for item in (compiled_doc.get("sources") or [])
+            if isinstance(item, dict) and item.get("language") == language_id
+        ]
+        if not compiled_sources:
+            raise ManifestError(
+                f"{label} compiled plan sources do not include {language_id!r}"
+            )
+        source = compiled_sources[0]
+        for field, expected_value in (
+            ("grammar_checksum", grammar_checksum),
+            ("semantics_checksum", semantics_checksum),
+            ("source_hash", primary_source_hash),
+        ):
+            if source.get(field) != expected_value:
+                raise ChecksumMismatchError(
+                    checksum_mismatch_message(
+                        f"{label} compiled plan {field}",
+                        expected_value,
+                        str(source.get(field)),
+                        paths.get("compiled"),
+                    ),
+                    expected=expected_value,
+                    actual=source.get(field),
+                    subject=label,
+                    path=paths.get("compiled"),
+                )
+
+    roles_present = [role for role in _LANGUAGE_ROLES if role in blobs]
+    roles_present += [
+        role for role in _LANGUAGE_OPTIONAL_ROLES if role in blobs
+    ]
+
     result = {
         "kind": "language",
         "id": language_id,
@@ -544,7 +651,7 @@ def _verify_language_payload(
         "grammar_checksum": grammar_checksum,
         "source_hash": primary_source_hash,
         "paths": {
-            role: os.path.abspath(paths[role]) for role in _LANGUAGE_ROLES
+            role: os.path.abspath(paths[role]) for role in roles_present
         },
         "file_sha256": actual_file_sha,
         "_direct_embedded": direct_embedded,
@@ -766,7 +873,10 @@ def _cache_file_map(root, record, kind, artifact_id):
     if not isinstance(files, dict):
         raise ManifestError(f"{subject}: files must be an object")
     if kind == "language":
-        roles = _LANGUAGE_ROLES
+        roles = list(_LANGUAGE_ROLES)
+        for optional_role in _LANGUAGE_OPTIONAL_ROLES:
+            if files.get(optional_role) is not None:
+                roles.append(optional_role)
     elif kind == "theme":
         roles = ("theme",)
     else:
@@ -788,6 +898,8 @@ def _cache_file_map(root, record, kind, artifact_id):
         elif entry is not None:
             raise ManifestError(f"{subject}: files.{role} must be an object or path")
         if relative is None:
+            if role in _LANGUAGE_OPTIONAL_ROLES:
+                continue
             record_path = record.get("path")
             if kind == "language":
                 if not record_path:
@@ -905,7 +1017,7 @@ def _resolve_cache_language(
                 version=version,
                 display=rel_paths[role],
             )
-            for role in _LANGUAGE_ROLES
+            for role in abs_paths
         }
         base = _verify_language_payload(
             language_id,
@@ -920,7 +1032,7 @@ def _resolve_cache_language(
             expected_vocabulary_source="cache vocabulary",
             loaded_vocabulary_version=loaded_vocabulary_version,
         )
-        for role in _LANGUAGE_ROLES:
+        for role in abs_paths:
             _verify_materialized_copy(
                 root,
                 entry_record,
@@ -1391,6 +1503,17 @@ class Bundle:
                 )
             rel_paths[role] = relative
             abs_paths[role] = _safe_join(self.root, relative)
+        for role in _LANGUAGE_OPTIONAL_ROLES:
+            relative = files.get(role)
+            if relative is None:
+                continue
+            if not isinstance(relative, str) or not relative:
+                raise ManifestError(
+                    f"bundle {bundle_version}: language {language_id} {version} "
+                    f"entry has invalid files.{role}"
+                )
+            rel_paths[role] = relative
+            abs_paths[role] = _safe_join(self.root, relative)
         expected_file_sha = entry.get("file_sha256")
         if expected_file_sha is None:
             expected_file_sha = {}
@@ -1414,7 +1537,7 @@ class Bundle:
                 version=version,
                 display=rel_paths[role],
             )
-            for role in _LANGUAGE_ROLES
+            for role in abs_paths
         }
         return _verify_language_payload(
             language_id,
@@ -2621,6 +2744,10 @@ def load_runtime(resolved):
         grammar_json = handle.read()
     with open(paths["semantics"], "r", encoding="utf-8") as handle:
         semantics_json = handle.read()
+    compiled_json = None
+    if paths.get("compiled"):
+        with open(paths["compiled"], "r", encoding="utf-8") as handle:
+            compiled_json = handle.read()
     embedded_entries = []
     for embedded_id, child in sorted(
         (resolved.get("embedded_artifacts") or {}).items()
@@ -2632,19 +2759,22 @@ def load_runtime(resolved):
             child_grammar = handle.read()
         with open(child_paths["semantics"], "r", encoding="utf-8") as handle:
             child_semantics = handle.read()
-        embedded_entries.append(
-            {
-                "language": child.get("id", embedded_id),
-                "grammar_json": child_grammar,
-                "classification_json": child_semantics,
-            }
-        )
+        entry = {
+            "language": child.get("id", embedded_id),
+            "grammar_json": child_grammar,
+            "classification_json": child_semantics,
+        }
+        if child_paths.get("compiled"):
+            with open(child_paths["compiled"], "r", encoding="utf-8") as handle:
+                entry["compiled_plan_json"] = handle.read()
+        embedded_entries.append(entry)
     embedded_json = json.dumps(embedded_entries) if embedded_entries else None
     return semalume_py.Runtime(
         grammar_json,
         semantics_json,
         resolved.get("id"),
         embedded_json,
+        compiled_json,
     )
 
 

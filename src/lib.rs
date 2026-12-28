@@ -202,12 +202,13 @@ fn convert_token_stream(
 #[pymethods]
 impl Runtime {
     #[new]
-    #[pyo3(signature = (grammar_json, classification_json, language=None, embedded_json=None))]
+    #[pyo3(signature = (grammar_json, classification_json, language=None, embedded_json=None, compiled_plan_json=None))]
     pub fn new(
         grammar_json: &str,
         classification_json: &str,
         language: Option<&str>,
         embedded_json: Option<&str>,
+        compiled_plan_json: Option<&str>,
     ) -> PyResult<Self> {
         let language = language
             .map(str::to_string)
@@ -226,6 +227,11 @@ impl Runtime {
         lexicon
             .load_language_from_json(&language, grammar_json, classification_json)
             .map_err(err)?;
+        if let Some(json) = compiled_plan_json {
+            if !json.trim().is_empty() {
+                lexicon.load_compiled_plan_json(json).map_err(err)?;
+            }
+        }
         if let Some(json) = embedded_json {
             if !json.trim().is_empty() {
                 let entries: Vec<serde_json::Value> =
@@ -247,6 +253,14 @@ impl Runtime {
                         lexicon
                             .load_language_from_json(lang, grammar_json, classification_json)
                             .map_err(err)?;
+                    }
+                    if let Some(compiled) = entry
+                        .get("compiled_plan_json")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        if !compiled.trim().is_empty() {
+                            lexicon.load_compiled_plan_json(compiled).map_err(err)?;
+                        }
                     }
                 }
             }
