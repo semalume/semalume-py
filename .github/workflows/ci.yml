@@ -120,3 +120,7 @@ jobs:
       - name: Runtime tests (native extension)
         working-directory: semalume-py
         run: python3 tests/test_runtime.py
+
+      - name: Full-registry token-stream digest parity
+        working-directory: semalume-py
+        run: python3 tests/test_token_digest.py
