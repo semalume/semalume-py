@@ -127,6 +127,7 @@ jobs:
   # -- wheel builds --------------------------------------------------------
   build:
     name: Build ${{ matrix.dist }} wheel
+    needs: [data]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -145,7 +146,7 @@ jobs:
           - { os: ubuntu-22.04, target: aarch64, manylinux: musllinux_1_2, dist: musllinux-aarch64, python_arch: host }
           - { os: ubuntu-22.04, target: armv7, manylinux: musllinux_1_2, dist: musllinux-armv7l, python_arch: host }
           # macOS universal2 (arm64 + x86_64 in one wheel).
-          - { os: macos-26, target: universal2, dist: macos-universal, python_arch: host }
+          - { os: macos-15, target: universal2, dist: macos-universal, python_arch: host }
           # Windows (MSVC).
           - { os: windows-2022, target: x64, python_arch: x64, dist: win-amd64 }
           - { os: windows-2022, target: x86, python_arch: x86, dist: win-x86 }
@@ -192,6 +193,26 @@ jobs:
           manylinux: ${{ matrix.manylinux }}
           args: --release --out dist --manifest-path semalume-py/Cargo.toml
 
+      - name: Checkout grammar fixtures
+        if: matrix.dist == 'macos-universal'
+        shell: bash
+        run: git clone --depth 1 https://github.com/semalume/grammars.git grammars
+
+      - uses: actions/download-artifact@v4
+        if: matrix.dist == 'macos-universal'
+        with:
+          name: semalume-data
+          path: build/artifacts
+
+      - name: Smoke test universal wheel on arm64
+        if: matrix.dist == 'macos-universal'
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install dist/*.whl
+          python semalume-py/tests/test_resolver.py
+          python semalume-py/tests/test_runtime.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.dist }}
@@ -212,7 +233,6 @@ jobs:
         include:
           - { name: manylinux-x86_64, runner: ubuntu-22.04, artifact: wheels-manylinux-x86_64, arch: host }
           - { name: manylinux-aarch64, runner: ubuntu-22.04-arm, artifact: wheels-manylinux-aarch64, arch: host }
-          - { name: macos-arm64, runner: macos-26, artifact: wheels-macos-universal, arch: host }
           - { name: macos-x86_64, runner: macos-15-intel, artifact: wheels-macos-universal, arch: host }
           - { name: windows-x64, runner: windows-2022, artifact: wheels-win-amd64, arch: x64 }
           - { name: windows-arm64, runner: windows-11-arm, artifact: wheels-win-arm64, arch: arm64 }
