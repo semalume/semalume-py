@@ -71,7 +71,7 @@ jobs:
           git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
 
       - name: Install parsanol
-        run: gem install parsanol --no-document
+        run: gem install parsanol --no-document -v 1.8.20.7
 
       - name: Materialize grammar sources from parsanol/grammars
         run: ruby "$WORKSPACE/grammars/tools/parsanol_sync.rb" --root "$WORKSPACE/grammars" --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
@@ -158,7 +158,7 @@ jobs:
 
       - name: Checkout semalume-rs sibling
         shell: bash
-        run: git clone --depth 1 https://github.com/semalume/semalume-rs.git semalume-rs
+        run: git clone --depth 1 --branch v0.1.29 https://github.com/semalume/semalume-rs.git semalume-rs
 
       - uses: actions/setup-python@v5
         if: matrix.python_arch == 'host'
