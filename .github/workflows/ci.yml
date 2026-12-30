@@ -49,7 +49,7 @@ jobs:
 
       - name: Checkout sibling repositories
         run: |
-          git clone --depth 1 --branch v0.1.29 https://github.com/semalume/semalume-rs.git "$WORKSPACE/semalume-rs"
+          git clone --depth 1 --branch v0.1.31 https://github.com/semalume/semalume-rs.git "$WORKSPACE/semalume-rs"
           git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
           git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
           git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
