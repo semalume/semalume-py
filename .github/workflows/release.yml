@@ -75,12 +75,19 @@ jobs:
       - name: Generate release checksums
         run: |
           set -euo pipefail
-          (cd dist && sha256sum * > SHA256SUMS)
+          (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Attest wheels
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
         with:
-          subject-path: dist/*.whl
+          subject-path: |
+            dist/*.whl
+            dist/SHA256SUMS
+      - name: Attest the SBOM
+        if: ${{ hashFiles('dist/*.spdx.json') != '' }}
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        with:
+          subject-path: dist/*.spdx.json
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
