@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -49,6 +50,10 @@ jobs:
           merge-multiple: true
       - name: List the distributions going to PyPI
         run: ls -l dist
+      - name: Attest the wheels published to PyPI
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        with:
+          subject-path: dist/*.whl
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist

@@ -129,6 +129,11 @@ jobs:
     name: Build ${{ matrix.dist }} wheel
     needs: [data]
     runs-on: ${{ matrix.os }}
+    # Normalize wheel archive timestamps where maturin honors the epoch.
+    # Wheels are not yet verified bit-reproducible across platform
+    # containers; see semalume/.github/PROVENANCE.md.
+    env:
+      SOURCE_DATE_EPOCH: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -190,6 +195,8 @@ jobs:
 
       - name: Build wheel
         uses: PyO3/maturin-action@423a6347767a8b16e65c2a7a7042e4a921528da8 # v1
+        env:
+          SOURCE_DATE_EPOCH: "0"
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}

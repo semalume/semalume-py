@@ -142,3 +142,26 @@ Other exported helpers: `default_cache_root` / `cache_root`, `load_cache_index`,
 `load_bundle` (`Bundle.resolve(...)`), `canonical_json` / `compute_checksum` /
 `parg_artifact_checksum`, and the version constraint helpers (`parse_constraint`,
 `satisfies`, `best_matching_version`).
+
+## Release verification and provenance
+
+Every GitHub release publishes the precompiled wheels, `SHA256SUMS`, and an
+SPDX SBOM when the dependency graph is available. The release and PyPI
+publish workflows also attest the wheels with GitHub artifact attestations
+(Sigstore bundle, SLSA build provenance predicate
+`https://slsa.dev/provenance/v1`); PyPI uploads additionally carry PEP 740
+attestations from trusted publishing. Verify a download before installing:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+for whl in semalume-<version>-*.whl; do
+  gh attestation verify "$whl" --repo semalume/semalume-py
+done
+gh attestation verify SHA256SUMS --repo semalume/semalume-py
+```
+
+Wheels are built by maturin in platform containers with `SOURCE_DATE_EPOCH=0`
+and a pinned engine tag (`semalume-rs`), but are not yet verified
+bit-reproducible; their integrity and origin rest on checksums and
+attestations. See `semalume/.github/PROVENANCE.md` for the organization
+policy, the release provenance gate, and the documented limitations.
