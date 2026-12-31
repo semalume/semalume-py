@@ -178,7 +178,7 @@ fn convert_token_stream(
                 length: token.length,
                 line: token.line,
                 column: token.column,
-                role: token.role.clone(),
+                role: token.role.to_string(),
                 modifiers: token.modifiers.clone(),
                 language: token.language.clone(),
             }
