@@ -55,7 +55,7 @@ jobs:
           git clone --depth 1 https://github.com/semalume/semalume-ruby.git "$WORKSPACE/semalume-ruby"
 
       - name: Install parsanol
-        run: gem install parsanol --no-document -v 1.8.20.7
+        run: gem install parsanol --no-document -v 1.8.39.0
 
       - name: Materialize grammar sources from parsanol/grammars
         run: ruby "$WORKSPACE/grammars/tools/parsanol_sync.rb" --root "$WORKSPACE/grammars" --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
